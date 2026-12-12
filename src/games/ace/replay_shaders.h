@@ -20,7 +20,7 @@ namespace simqvfr::replay_detail {
 constexpr char kPatchShader[] = R"(
 // The rows that moved in ACE 0.10 come as macros (pass_rows_macros, replay_const_dump.cpp: 0.9's or 0.10's layout).
 cbuffer Source : register(b0) { float4 src[128]; };
-cbuffer Params : register(b1) { float2 halfExtent; float2 focusSize; uint4 from0; uint4 from1; uint4 to0; uint4 to1; uint fogSrv; uint shadowSrv; uint flipRightY; uint rawCopy; uint4 atmo0; uint4 atmo1; uint blurSrv; uint fogSrv1; uint eyeMode; float mipBias; float4 gaze; float4 gazePrev; uint4 sbs; };
+cbuffer Params : register(b1) { float2 halfExtent; float2 focusSize; uint4 from0; uint4 from1; uint4 to0; uint4 to1; uint fogSrv; uint shadowSrv; uint flipRightY; uint rawCopy; uint4 atmo0; uint4 atmo1; uint blurSrv; uint fogSrv1; uint eyeMode; float mipBias; float4 gaze; float4 gazePrev; uint4 sbs; uint sssSrv; };
 RWByteAddressBuffer dst : register(u0);
 bool is_in(uint r, uint a, uint b, uint c, uint d) { return r == a || r == b || r == c || r == d; }
 // flipRightY: ACE's single-pass stereo lists (eyeHalfWidthPixels, 112.z, set) draw the right eye with its vertical
@@ -77,10 +77,12 @@ float4 row(uint r) {
         v = float4(v.x * halfExtent.x, v.y * halfExtent.y, v.z, v.w - v.x * ox - v.y * oy);
     if (i == R_HALF && v.z != 0) v.z = focusSize.x;  // eyeHalfWidthPixels (a float, as ACE writes it; 0 in per-eye lists)
     // Bindless indices the game's -> ours (R2b tile lists, R2c previous-frame colour): entityTilesIndex (row 0.x),
-    // entityTilesIndexRight (112.y), the screen-space map indices (rows 76, 77). Unused pairs never match.
+    // entityTilesIndexRight (112.y), the screen-space map indices (rows 76, 77). An unused pair's from is 0xffffffff
+    // and is skipped: ACE writes -1 for a map it has off, which matched it and became bindless 0 (index_remap.h).
     const uint from[8] = {from0.x, from0.y, from0.z, from0.w, from1.x, from1.y, from1.z, from1.w};
     const uint to[8] = {to0.x, to0.y, to0.z, to0.w, to1.x, to1.y, to1.z, to1.w};
     [unroll] for (uint k = 0; k < 8; ++k) {
+        if (from[k] == 0xffffffff) continue;
         if (remap && i == 0 && asuint(v.x) == from[k]) v.x = asfloat(to[k]);
         if (remap && i == R_HALF && asuint(v.y) == from[k]) v.y = asfloat(to[k]);
         if (remap && (i == R_MAPS || i == R_MAPS + 1)) {
@@ -96,6 +98,8 @@ float4 row(uint r) {
     if (i == R_MAPS && shadowSrv != 0) v.x = asfloat(shadowSrv);
     // refractionMapIndex (76.z): our opaqueSceneBlur (P1).
     if (i == R_MAPS && blurSrv != 0) v.z = asfloat(blurSrv);
+    // screenSpaceShadowMapIndex (77.x): ACE's map resampled through the box (screen_shadow.h).
+    if (i == R_MAPS + 1 && sssSrv != 0) v.x = asfloat(sssSrv);
     // The atmosphere maps (73.y in-scatter, 73.z out-scatter, 75.x / 75.y sky): our focus copies, the right eye's set
     // for a right-eye list (its own offset, row 84.x > 0), eye 0's otherwise (ACE's stereo lists read _0 for both).
     if (atmo0.x != 0 && (i == R_ATMO || i == R_SKY)) {
@@ -122,8 +126,10 @@ float4 row(uint r) {
 
 // kPatchShader's Params as 32-bit values, at HLSL's packing (a vector never straddles a 16-byte register): 0-3 the
 // floats, 4-11 from, 12-19 to, 20 fogSrv, 21 shadowSrv, 22 flipRightY, 23 rawCopy, 24-27 atmo0, 28-31 atmo1, 32 blurSrv, 33
-// fogSrv1, 34 eyeMode, 35 mipBias, 36-39 gaze, 40-43 gazePrev, 44-47 sbs (in, out, fog, 1 on; or -, -, sky fog, 2).
-constexpr UINT kPatchParams = 48;
+// fogSrv1, 34 eyeMode, 35 mipBias, 36-39 gaze, 40-43 gazePrev, 44-47 sbs (in, out, fog, 1 on; or -, -, sky fog, 2), 48
+// sssSrv (49-51 the rest of its register).
+constexpr UINT kPatchParams = 52;
+constexpr UINT kPatchSssSrv = 48;
 // ACE's tyre shaders have no single-pass-stereo variant (the vertex shader takes no instance id and writes no viewport
 // index; 16:43 capture): the pass constants copied with the right eye's matrices in the left eye's rows, for a second
 // draw into the right eye's viewport. The tyre VS reads view (5-8), prevView (9-12), projection (13-16) and
@@ -181,9 +187,10 @@ constexpr UINT kRtvSlots = 32, kDsvSlots = 16;
 
 // Our descriptors at the top of the bindless range: 0-11 tile lists, 12 focus depth, 13 previous colour, 14-15 shadow,
 // 16-27 fog, 28 normals UAV, 29-31 OIT views, 32-55 atmosphere (game SRVs, our SRVs, our UAVs), 56-60 post, 61-66
-// refraction blur.
+// refraction blur, 160-161 the screen-space shadow (SRV, UAV); 162-167 spare.
 constexpr UINT kFadeDepthSlot = 79;  // the depth fade's copy of our focus depth (no MSAA)
-constexpr UINT kTileSlots = 160, kBindlessRange = 131072, kTileStride = 64;  // 16 uints a tile
+constexpr UINT kTileSlots = 168, kBindlessRange = 131072, kTileStride = 64;  // 16 uints a tile
+constexpr UINT kScreenShadowSrv = 160, kScreenShadowUav = 161;
 // the sky: 80.. our CBV table sets (kSkyRing x kSkyTable), 110/111 our clouds' SRV / UAV
 constexpr UINT kSkyTable = 10, kSkyRing = 3, kSkySlotsFirst = 80, kSkyCloudSrv = 110, kSkySlots = 16, kSkyCloudSize = 512;
 // The right-eye match (replay_right_atmo): 136.. set 2's maps (eye 0's camera through the right box) SRV, 140.. UAV,
@@ -505,5 +512,44 @@ SamplerState lin : register(s0);
     dst[id] = bindless[NonUniformResourceIndex(idx)].SampleLevel(lin, ue, 0);
 }
 )";
+
+// The focus views' screen-space shadow (screen_shadow.h): ACE's map, the one this list's pass constants name
+// (screenSpaceShadowMapIndex, R_MAPS + 1 .x: read on the GPU, so always the map ACE's own draws of this list read),
+// resampled through each box like kAtmoShader. Thread 0 also writes what it found into `info` (the index, the map's
+// size, rows R_HALF .z, 38 .xy and R_VP .zw) for the CPU to size ours; `probe` 1: only that.
+constexpr char kScreenShadowShader[] = R"(
+// (R_MAPS, R_VP, R_HALF: pass_rows_macros, 0.9's or 0.10's layout)
+cbuffer P : register(b0) { float box; float boxY; float cx0; float cy0; float cx1; float cy1; uint sx; uint sy; uint stereo; uint probe; float ux; float uy; };
+cbuffer Source : register(b1) { float4 src[128]; };
+Texture2D<float4> bindless[] : register(t0, space1);
+RWTexture2D<float4> dst : register(u0);
+RWByteAddressBuffer info : register(u1);
+SamplerState lin : register(s0);
+[numthreads(8, 8, 1)] void main(uint2 id : SV_DispatchThreadID) {
+    const uint idx = asuint(src[R_MAPS + 1].x);
+    const bool known = idx < 131072;  // (-1: none)
+    if (id.x == 0 && id.y == 0) {
+        uint w = 0, h = 0;
+        if (known) bindless[idx].GetDimensions(w, h);
+        info.Store4(0, uint4(idx, w, h, asuint(src[R_HALF].z)));
+        info.Store4(16, uint4(asuint(src[38].x), asuint(src[38].y), asuint(src[R_VP].z), asuint(src[R_VP].w)));
+    }
+    if (probe != 0 || !known || id.x >= sx || id.y >= sy) return;
+    float2 uf = (float2(id) + 0.5) / float2(sx, sy);
+    float2 c = float2(cx0, cy0);
+    float eye = 0;
+    if (stereo != 0) {  // both eyes side by side: each half through its own eye's box
+        eye = uf.x >= 0.5 ? 1 : 0;
+        uf.x = uf.x * 2 - eye;
+        if (eye > 0) c = float2(cx1, cy1);
+    }
+    const float2 ndc = c + float2(box, boxY) * float2(uf.x * 2 - 1, 1 - uf.y * 2);
+    float2 ue = float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    if (stereo != 0) ue.x = (ue.x + eye) * 0.5;
+    if (ux > 0) ue *= float2(ux, uy);  // the region of ACE's map in use (the live periphery)
+    dst[id] = bindless[idx].SampleLevel(lin, ue, 0);
+}
+)";
+constexpr UINT kScreenShadowParams = 12;
 
 }  // namespace simqvfr::replay_detail

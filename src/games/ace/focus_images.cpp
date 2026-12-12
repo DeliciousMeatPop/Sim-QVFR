@@ -17,6 +17,7 @@
 #include "fingerprint_gate.h"
 #include "replay_mirror.h"
 #include "replay_probe.h"
+#include "screen_shadow.h"
 #include "stereo_flag.h"
 
 namespace ace {
@@ -53,6 +54,7 @@ simqvfr::ReplayFocusSettings read_switches(const FocusImagesStart& s) {
     // it off (transparents then wait for ACE's own per-eye OIT list to come back after a settings change).
     f.oitOwnTwins = read_uint(ini, L"replay_oit_own_twins", 1) != 0;
     f.shadows = static_cast<int>(read_uint(ini, L"replay_shadows", api));
+    f.screenShadow = simqvfr::replay_detail::screen_shadow_mode(read_uint(ini, L"replay_screen_shadow", 1));
     f.transparents = static_cast<int>(read_uint(ini, L"replay_transparents", api));
     f.costAb = read_uint(ini, L"replay_cost_ab", 0) != 0;
     f.sky = read_uint(ini, L"replay_sky", api) != 0;

@@ -43,6 +43,7 @@ struct ReplayProbeStats {
     uint64_t tileReplays = 0;     // R2b: focus tile-culling replays executed
     uint64_t fogReplays = 0;      // R2c: focus fog replays executed (both eyes each)
     uint64_t shadowReplays = 0;   // R2c: focus deferred-shadow replays (normals + both eyes' shadow)
+    uint64_t screenShadowResamples = 0;  // focus screen-space shadow resamples (ACE's map through the boxes)
     uint64_t monoReplays = 0;     // R2c: per-eye lists replayed into their eye's focus view
     uint64_t oitReplays = 0;      // R2c: OIT composites replayed
     uint64_t atmoReplays = 0;     // R2c: atmosphere resamples (8 maps each)
@@ -70,6 +71,9 @@ struct ReplayFocusSettings {
                                   // each focus box (its values, far scatter included, at the focus positions)
     int shadows = 0;              // R2c: the focus views' own deferred sun shadow (needs `tiles`: its depth view); 2: A/B,
                                   // the lighting uses it at samples 1, 3, ... and not at 2, 4, ... (replayed either way)
+    int screenShadow = 1;         // replay_screen_shadow: ACE's screen-space shadow map resampled through each box for
+                                  // the focus views (needs `tiles`); 0 ACE's map as before, 2 A/B (ours at samples 1,
+                                  // 3, ...; screen_shadow.h)
     int transparents = 0;         // R2c: the per-eye lists (transparents: one eye-size viewport) into that eye's focus
                                   // view, and the order-independent-transparency composite into the focus colour;
                                   // 2: A/B, replayed before samples 1, 3, ... and not before 2, 4, ...

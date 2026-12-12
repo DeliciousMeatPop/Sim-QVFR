@@ -431,6 +431,7 @@ bool focus_compile() {
             focus.skyBroken = true;
         }
     }
+    if (focus.settings.screenShadow && focus.settings.tiles) focus_sss_compile();
     D3D12_DESCRIPTOR_HEAP_DESC rtvHeap{D3D12_DESCRIPTOR_HEAP_TYPE_RTV, kRtvSlots};
     D3D12_DESCRIPTOR_HEAP_DESC dsvHeap{D3D12_DESCRIPTOR_HEAP_TYPE_DSV, kDsvSlots};
     return SUCCEEDED(device->CreateDescriptorHeap(&rtvHeap, IID_PPV_ARGS(&focus.rtvHeap))) &&
@@ -1015,6 +1016,13 @@ void focus_rebuild(const char* why) {
     drop(focus.shadow);
     focus.shadowFw = focus.shadowFh = 0;
     focus.shadowReady = false;
+    // screen-space shadow: made again from ACE's next report of its map
+    drop(focus.sssMap);
+    focus.sssW = focus.sssH = 0;
+    focus.sssFormat = DXGI_FORMAT_UNKNOWN;
+    focus.sssReady = focus.sssMissLogged = false;
+    focus.sssViewsHeap = nullptr;
+    focus.sssInfoAt = focus.sssInfoNext = 0;
     focus.sceneEyeW = 0;
     focus.sceneEyeH = 0;
     // atmosphere
@@ -1528,6 +1536,15 @@ void focus_record(List* gameList, const Stream& s, bool mono) {
     const uint32_t shadowSrv = shadowPhase && focus.shadowReady && !focus.shadowBroken && !focus.tilesBroken
                                    ? focus.slotFirst + 15 - focus.baseIndex
                                    : 0;
+    // The screen-space shadow: resampled in replays that light (a colour target), named in every list's constants.
+    ScreenShadowPlan sss;
+    if (r) {
+        bool colour = false;
+        for (const SIZE_T h : s.targets) colour = colour || !focus.twins.at(focus.views.at(h).resource.Get()).depth;
+        sss = focus_sss_prepare(s, mono, colour);
+    }
+    const uint32_t sssAce = focus.sssAceIndex;
+    const bool sssMade = focus.sssMap != nullptr;
     const UINT focusTilesX = focus.tilesReady && !focus.tilesBroken && focus.framePso ? focus.tilesX : 0, focusTilesY = focus.tilesY;
     // frameData's depthBindlessIndex (the particles' depth fade): our resolved focus scene depth, where slot 12 names
     // it (MSAA: the resolve replayed mid-frame rests as a shader resource; a depth twin still bound for writing can't
@@ -1598,6 +1615,7 @@ void focus_record(List* gameList, const Stream& s, bool mono) {
         const float c0[2] = {focus.eyeCentre[0][0] + focus.gazeOffset[0][0], focus.eyeCentre[0][1] + focus.gazeOffset[0][1]};
         focus_sky_record(l, skyPatches, c0);
     }
+    focus_sss_record(l, s, sss);  // (before the constants step: it sets its own root signature)
     std::vector<std::pair<UINT64, UINT64>> skyMap;
     for (const SkyPatch& sp : skyPatches)
         skyMap.emplace_back(sp.gameTable, sp.ourTable);
@@ -1626,6 +1644,19 @@ void focus_record(List* gameList, const Stream& s, bool mono) {
     std::memcpy(params + 36, gazeNow, sizeof(gazeNow));
     std::memcpy(params + 40, gazeBefore, sizeof(gazeBefore));
     params[33] = fogSrv && focus.settings.fog == 2 ? focus.slotFirst + kFogFirst + 6 + 1 - focus.baseIndex : 0;
+    params[kPatchSssSrv] = sss.ourSrv;
+    static std::atomic<uint32_t> sssSaid{UINT32_MAX};  // which map the focus views read, logged as it changes (the A/B)
+    if (focus.settings.screenShadow && sssSaid.exchange(sss.ourSrv) != sss.ourSrv) {
+        if (sss.ourSrv)
+            logf("replay focus: screen-space shadow: the focus views now read ours (bindless %u) instead of ACE's (%u)",
+                 sss.ourSrv, sssAce);
+        else
+            logf(
+                "replay focus: screen-space shadow: the focus views read ACE's map (%d) as before the fix "
+                "(replay_screen_shadow %d, sample %u, ours %s)",
+                static_cast<int>(sssAce), focus.settings.screenShadow, focus.samplesTaken.load(),
+                sssMade ? "made" : "not made yet");
+    }
     // The right-eye match (replay_right_atmo): ACE's stereo lists read eye 0's maps for both eyes. Its right eye reads the
     // haze maps (73.y/z) past their right edge, clamped to eye 0's last column, and the sky maps (75.x/y) at its own
     // place. Our focus views do the same: the haze from our left box maps widened by that column (focus_atmo_record),

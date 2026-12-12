@@ -3699,6 +3699,7 @@ ReplayProbeStats replay_probe_take_stats() {
     s.tileReplays = focus.tileReplays.exchange(0);
     s.fogReplays = focus.fogReplays.exchange(0);
     s.shadowReplays = focus.shadowReplays.exchange(0);
+    s.screenShadowResamples = focus.sssReplays.exchange(0);
     s.monoReplays = focus.monoReplays.exchange(0);
     s.oitReplays = focus.oitReplays.exchange(0);
     s.atmoReplays = focus.atmoReplays.exchange(0);
@@ -4130,14 +4131,15 @@ void replay_probe_frame_end() {
         logf(
             "replay focus: window %llu, per frame: stereo lists replayed %.2f (executed %.2f), draws %.0f; tile "
             "replays "
-            "%.2f, fog replays %.2f, shadow replays %.2f, per-eye lists %.2f, OIT composites %.2f, atmosphere %.2f, "
+            "%.2f, fog replays %.2f, shadow replays %.2f, screen shadow %.2f, per-eye lists %.2f, OIT composites %.2f, "
+            "atmosphere %.2f, "
             "post %.2f, refraction %.2f, sky draws %.2f, focus DLSS %.2f (game's %.2f), focus MSAA AA %.2f, ACE's "
             "compute left out %.2f; recording the replays "
             "%.3f ms, recording hooks %.3f ms, the game's own recording of those lists %.3f ms (CPU)",
             static_cast<unsigned long long>(window), s.listsReplayed / n, s.focusReplays / n, s.drawsReplayed / n,
-            s.tileReplays / n, s.fogReplays / n, s.shadowReplays / n, s.monoReplays / n, s.oitReplays / n,
-            s.atmoReplays / n, s.postReplays / n, s.blurReplays / n, s.skyPatches / n, s.dlssEvaluations / n,
-            gameDlss / n, static_cast<double>(focus.aaReplays.exchange(0)) / n,
+            s.tileReplays / n, s.fogReplays / n, s.shadowReplays / n, s.screenShadowResamples / n, s.monoReplays / n,
+            s.oitReplays / n, s.atmoReplays / n, s.postReplays / n, s.blurReplays / n, s.skyPatches / n,
+            s.dlssEvaluations / n, gameDlss / n, static_cast<double>(focus.aaReplays.exchange(0)) / n,
             static_cast<double>(computeLeftOut.exchange(0)) / n, s.replayMs / n, s.hookMs / n, s.gameMs / n);
         {  // Each focus feature's state: on (settings), made and running (ready), or off after a failure (broken).
             AcquireSRWLockShared(&focus.lock);
@@ -4145,14 +4147,16 @@ void replay_probe_frame_end() {
                 return !on ? "off" : broken ? "BROKEN" : ready ? "ready" : "not ready";
             };
             const ReplayFocusSettings& f = focus.settings;
-            char line[640];
+            char line[704];
             std::snprintf(
                 line, sizeof(line),
-                "replay focus: features: tiles %s, fog %s, shadow %s, atmosphere %s, sky %s, OIT/transparents "
+                "replay focus: features: tiles %s, fog %s, shadow %s, screen shadow %s, atmosphere %s, sky %s, "
+                "OIT/transparents "
                 "%s, refraction %s, resolve %s, post %s, focus DLSS %s, depth fade %s, mirror %s, culling %s "
                 "(mode %d, this window %s)",
                 st(f.tiles, focus.tilesReady, focus.tilesBroken), st(f.fog != 0, focus.fogReady, focus.fogBroken),
                 st(f.shadows != 0, focus.shadowReady, focus.shadowBroken),
+                st(f.screenShadow != 0, focus.sssReady, focus.sssBroken),
                 st(f.atmosphere != 0, focus.atmoReady, focus.atmoBroken), st(f.sky, true, focus.skyBroken),
                 f.transparents ? "on" : "off", st(f.transparents != 0, focus.blurReady, focus.blurBroken),
                 st(true, focus.resolveReady, focus.resolveBroken), st(f.post, focus.postReady, focus.postBroken),

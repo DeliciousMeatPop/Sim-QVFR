@@ -26,11 +26,13 @@
 #include <fstream>
 #include <string>
 #include <unordered_set>
+#include <utility>
 
 #include <d3dcompiler.h>
 
 #include "../../log.h"
 #include "fingerprint_gate.h"
+#include "index_remap.h"
 #include "stereo_flag.h"
 
 namespace simqvfr::replay_detail {
@@ -143,6 +145,43 @@ std::string mismatch(const float* f, const PassRows& rows) {
         why += text;
     }
     return why;
+}
+
+// Once, from the first pass_constants sample: the bindless map rows as uints (the screen-space shadow's index is
+// R_MAPS + 1 .x by 0.9's reflection; screen_shadow.h) and rows 56-71 as read (0.9's screenSpaceShadowEnabled is 62.x;
+// 0.10's row not confirmed), so a run's log shows both.
+void log_map_rows(const float* f, const PassRows& rows) {
+    uint32_t u[8];
+    std::memcpy(u, f + rows.maps * 4, sizeof(u));
+    logf(
+        "replay rows: the first stereo scene list's map indices (ACE %s): row %u = %u,%u,%u,%u; row %u = %u,%u,%u,%u "
+        "(screenSpaceShadowMapIndex expected at %u.x)",
+        rows.name, rows.maps, u[0], u[1], u[2], u[3], rows.maps + 1, u[4], u[5], u[6], u[7], rows.maps + 1);
+    // The fields kPatchShader's index pairs look at: an index of -1 (a map ACE has off) is left alone (index_remap.h).
+    const std::pair<UINT, int> fields[] = {
+        {0u, 0},        {rows.half, 1},     {rows.maps, 0},     {rows.maps, 1},     {rows.maps, 2},
+        {rows.maps, 3}, {rows.maps + 1, 0}, {rows.maps + 1, 1}, {rows.maps + 1, 2}, {rows.maps + 1, 3}};
+    for (const auto& [row, c] : fields) {
+        uint32_t v;
+        std::memcpy(&v, f + row * 4 + c, 4);
+        if (v == kNoIndexPair)
+            logf(
+                "replay focus: constants: ACE's map index -1 at row %u.%c stays -1 in the focus copy (was rewritten "
+                "to 0 before this fix)",
+                row, "xyzw"[c]);
+    }
+    for (UINT r0 = 56; r0 < 72; r0 += 8) {
+        std::string line;
+        for (UINT r = r0; r < r0 + 8; ++r) {
+            uint32_t v[4];
+            std::memcpy(v, f + r * 4, sizeof(v));
+            char cell[160];
+            std::snprintf(cell, sizeof(cell), " %u:%g,%g,%g,%g (0x%x,0x%x,0x%x,0x%x)", r, f[r * 4], f[r * 4 + 1],
+                          f[r * 4 + 2], f[r * 4 + 3], v[0], v[1], v[2], v[3]);
+            line += cell;
+        }
+        logf("replay rows: the first stereo scene list's rows%s", line.c_str());
+    }
 }
 
 }  // namespace
@@ -269,6 +308,10 @@ void const_dump_poll() {
         const float* f = reinterpret_cast<const float*>(dump.mapped + size_t(k) * kBytes);
         if (k == kCheckSlot) {
             const PassRows& rows = pass_rows();
+            if (static bool said = false; !said) {
+                said = true;
+                log_map_rows(f, rows);
+            }
             const std::string why = mismatch(f, rows);
             char text[220];
             std::snprintf(text, sizeof(text), "ACE %s layout: projection w rows 16/20 and %u/%u, stereo row %u, viewport %u (frame %llu, sample %d)",

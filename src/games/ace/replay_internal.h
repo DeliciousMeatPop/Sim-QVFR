@@ -452,6 +452,23 @@ struct Focus {
     D3D12_CPU_DESCRIPTOR_HANDLE shadowRtv{};
     bool shadowBroken = false, shadowReady = false;
     std::atomic<uint64_t> shadowReplays{0};
+    // The focus views' screen-space shadow (screen_shadow.h, replay_lighting.cpp focus_sss_*): ACE's map resampled
+    // through each box into sssMap (SRV kScreenShadowSrv, UAV kScreenShadowUav), the size and layout of ACE's map as
+    // the resample shader last reported it (sssInfo, copied to sssInfoRead; sssInfoAt: the frame + 1 of the copy in
+    // flight, 0 none).
+    ComPtr<ID3D12RootSignature> sssRoot;
+    ComPtr<ID3D12PipelineState> sssPso;
+    ComPtr<ID3D12Resource> sssMap, sssInfo, sssInfoRead;
+    const uint32_t* sssInfoMapped = nullptr;
+    UINT sssW = 0, sssH = 0;
+    UINT sssSkipW = 0, sssSkipH = 0;  // ACE's map last left alone as not screen-shaped (its "not a screen map" line)
+    DXGI_FORMAT sssFormat = DXGI_FORMAT_UNKNOWN;
+    bool sssStereo = false;
+    uint32_t sssAceIndex = UINT32_MAX;  // ACE's index the last report named
+    uint64_t sssInfoAt = 0, sssInfoNext = 0;
+    bool sssBroken = false, sssReady = false, sssNamesLogged = false, sssMissLogged = false;
+    ID3D12DescriptorHeap* sssViewsHeap = nullptr;  // the heap our slots' views were written for (another: again)
+    std::atomic<uint64_t> sssReplays{0};
     // R2c: SRVs the game made of its render targets (CPU handle -> resource, view), for the OIT composite's tables
     // A record goes when the game writes anything else at its handle (forget_view_records): records of the game's
     // ring copies of old views used to pile up to the cap (8192) and the views of targets made again after a live
@@ -727,6 +744,17 @@ struct SkyPatch {
     UINT64 gameTable = 0, ourTable = 0;
     D3D12_GPU_VIRTUAL_ADDRESS gameCbSky = 0, ourCbSky = 0;
 };
+// What a focus scene replay does for the screen-space shadow (focus_sss_prepare): `record` a dispatch of
+// kScreenShadowShader into its list, `probe` only its report (no map of ours yet), `copyInfo` the report read back;
+// `ourSrv` the bindless index its focus constants name (0: ACE's stays).
+struct ScreenShadowPlan {
+    bool record = false, probe = false, copyInfo = false;
+    uint32_t ourSrv = 0;
+    ComPtr<ID3D12Resource> map;  // (held: a remake on another thread retires it)
+    UINT w = 0, h = 0;
+    bool stereo = false;
+    float centre[2][2] = {};
+};
 constexpr UINT kEyeSlots = 512;
 
 struct EyeLive {
@@ -946,6 +974,12 @@ void focus_sky_record(List* l, const std::vector<SkyPatch>& patches, const float
 void focus_fog_record(List* gameList, const Stream& s);
 void focus_shadow_record(List* gameList, const Stream& s);
 void focus_atmo_record(List* gameList, const Stream& s);
+// At focus_compile: the screen-space shadow's pipeline and report buffers (a failure: logged, sssBroken).
+void focus_sss_compile();
+// Under focus.lock, at a focus scene replay (`colour`: it draws colour, so it lights): the screen-space shadow's plan.
+ScreenShadowPlan focus_sss_prepare(const Stream& s, bool mono, bool colour);
+// Into the focus replay `l` before its constants step: the resample (or probe) the plan asks for.
+void focus_sss_record(List* l, const Stream& s, const ScreenShadowPlan& p);
 
 // ---- replay_transparents.cpp
 void focus_oit_record(List* gameList, const Stream& s);
@@ -965,6 +999,8 @@ Replay* eye_acquire();
 void eye_record(List* gameList, const Stream& s);
 // The region of a borrowed eye image in use (the live periphery); `output`: an image after the game's DLSS (its output size).
 void atmo_source_region(List* l, bool eyeImage, bool output = false);
+// The same region as two floats (0, 0: all of it), for shaders with other root layouts.
+void eye_source_region(bool eyeImage, bool output, float (&region)[2]);
 
 // ---- replay_const_dump.cpp: ACE's pass constants (renderPassData, root 1) rows by ACE version, their check, the dumps
 // The rows that moved between ACE 0.9 and 0.10 (0.10: everything from row 72 on; rows 0-38 kept their places).

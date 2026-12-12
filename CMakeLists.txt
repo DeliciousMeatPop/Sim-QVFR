@@ -776,6 +776,13 @@ target_link_libraries(scs_dlss_test PRIVATE sim_qvfr_core)
 sim_qvfr_test(ace_mirror_test tests/ace_mirror_test.cpp)
 target_include_directories(ace_mirror_test PRIVATE src)
 target_compile_options(ace_mirror_test PRIVATE /W4 /permissive- /utf-8)
+# Offline check of ACE's focus screen-space shadow: replay_screen_shadow, the resample's mapping, its shaders compiled
+# with both pass-constant layouts (tests/ace_screen_shadow_test.cpp).
+sim_qvfr_test(ace_screen_shadow_test tests/ace_screen_shadow_test.cpp)
+target_include_directories(ace_screen_shadow_test PRIVATE src)
+target_compile_definitions(ace_screen_shadow_test PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+target_compile_options(ace_screen_shadow_test PRIVATE /W4 /permissive- /utf-8)
+target_link_libraries(ace_screen_shadow_test PRIVATE d3dcompiler dxguid)
 # Offline check of which command signatures the focus replays leave out: compute, not draws (tests/ace_indirect_kind_test.cpp).
 sim_qvfr_test(ace_indirect_kind_test tests/ace_indirect_kind_test.cpp)
 target_include_directories(ace_indirect_kind_test PRIVATE src)
