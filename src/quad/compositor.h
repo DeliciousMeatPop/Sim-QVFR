@@ -111,6 +111,10 @@ public:
     // enlarged into dst[e] (x, y, w, h) of 	arget (a kHelmetLayerFormat swapchain image in RENDER_TARGET state),
     // Catmull-Rom (UpscalePS).
     bool draw_periphery_upscale(ID3D12Resource* target, const float (&src)[2][4], const int (&dst)[2][4]);
+    // wmr fixed output (layer/fixed_output.cpp): each eye's region src[e] (u0, v0, du, dv) of `source` (the game's eye
+    // image, in RENDER_TARGET state, left so) drawn enlarged into dst[e] (x, y, w, h) of `target` (an output chain image
+    // in RENDER_TARGET state, left so), Catmull-Rom (UpscalePS) in the view format.
+    bool draw_scaled(ID3D12Resource* source, ID3D12Resource* target, const float (&src)[2][4], const int (&dst)[2][4]);
     // The helmet's pieces: HelmetPieceSet (helmet_pieces.h); a load stalls the GPU once.
     // The helmet's light for the log (HelmetPieceSet): copied at the next composition with the helmet on.
     void request_light() override { lightWanted_ = true; }
@@ -181,6 +185,7 @@ private:
     // The helmet overlay: the frame's light along each eye's sides (4 x 2: left, right, top, bottom per
     // eye, blended over frames by lightPipeline_) and the optional image.
     Com<ID3D12PipelineState> lightPipeline_, helmetLayerPipeline_, focusLayerPipeline_, upscalePipeline_;
+    Com<ID3D12PipelineState> scalePipeline_;  // UpscalePS into the view format (draw_scaled)
     Com<ID3D12Resource> light_;
     Com<ID3D12Resource> pieces_[3];  // the pieces' textures, HelmetPiece order
     bool lightFresh_ = true;

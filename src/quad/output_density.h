@@ -63,6 +63,40 @@ inline double output_density_cap(uint32_t nativeW, uint32_t nativeH, uint32_t ma
     return std::max(1.0, cap);
 }
 
+// wmr fixed output only (quad/fixed_output.h): maxImageRectWidth/Height taken as OpenXR defines them, a limit per
+// projection view, the side-by-side pair within the runtime's largest swapchain image (`maxSwap`, 0: unknown). The
+// functions above halve the per-view maximum, which cut the G2's eyes below the recommended size (shown black); every
+// other runtime keeps them unchanged (recon: layer/wmr-output-size).
+inline uint32_t output_view_eye_max_width(uint32_t maxRectW, uint32_t maxSwapW, bool slices = false) {
+    const uint32_t view = std::min(output_image_max(maxRectW), output_image_max(maxSwapW));
+    return slices ? view : std::min(view, output_image_max(maxSwapW) / 2);
+}
+inline uint32_t output_view_eye_max_height(uint32_t maxRectH, uint32_t maxSwapH) {
+    return std::min(output_image_max(maxRectH), output_image_max(maxSwapH));
+}
+
+// The largest width a game is offered per view (session.cpp, eye_scale / views4; 0: the runtime gave none): the
+// runtime's largest image rect, halved for a double-wide swapchain (`pair`, ACE: two views per image); with `perView`
+// (wmr fixed output) the output_view_eye_max_* limits instead.
+inline uint32_t output_offer_max_width(uint32_t maxRectW, uint32_t maxSwapW, bool pair, bool perView) {
+    if (!perView) return maxRectW / (pair ? 2 : 1);
+    return pair ? output_view_eye_max_width(maxRectW, maxSwapW) : output_view_eye_max_height(maxRectW, maxSwapW);
+}
+inline uint32_t output_offer_max_height(uint32_t maxRectH, uint32_t maxSwapH, bool perView) {
+    return perView ? output_view_eye_max_height(maxRectH, maxSwapH) : maxRectH;
+}
+
+// The offered quad views composer's eye (offered_quad.cpp): the native eye, both side by side in its chain, so each at
+// most half the runtime's largest image rect (0: no limit); with `perView` (wmr fixed output) output_view_eye_max_*.
+inline uint32_t output_composer_eye_width(uint32_t nativeW, uint32_t maxRectW, uint32_t maxSwapW, bool perView) {
+    if (perView) return std::min(nativeW, output_view_eye_max_width(maxRectW, maxSwapW));
+    return maxRectW ? std::min(nativeW, maxRectW / 2) : nativeW;
+}
+inline uint32_t output_composer_eye_height(uint32_t nativeH, uint32_t maxRectH, uint32_t maxSwapH, bool perView) {
+    if (perView) return std::min(nativeH, output_view_eye_max_height(maxRectH, maxSwapH));
+    return maxRectH ? std::min(nativeH, maxRectH) : nativeH;
+}
+
 // The next frame's scale: the wanted one in steps, within [1, cap]; the current one kept while the wanted one stays
 // within kOutputDensityHold of it.
 inline double output_density_next(double wanted, double current, double cap) {
@@ -101,6 +135,33 @@ inline int32_t output_density_pixels(uint32_t native, double scale, double share
     if (limit)
         n = std::min<long>(n, static_cast<long>(limit));
     return static_cast<int32_t>(std::max<long>(n, 1));
+}
+
+// The output chain views4_output_chain makes: `density` the launch focus density, `target` the scale wanted so far,
+// `vramCap` the video memory's cap (below 1: none), `slicesAllowed` the D3D11 chain (an array of two slices).
+// `fixedNative` (wmr fixed output): the cap at the native eye; the eye itself is then fixed_output_chain's.
+struct OutputChainSize {
+    double cap = 1, want = 1, chainScale = 1;
+    uint32_t eyeW = 0, eyeH = 0;
+    uint32_t eyeMaxW = 0, eyeMaxH = 0;  // the cap per eye the eye was cut to
+    bool slices = false;
+};
+inline OutputChainSize output_chain_size(uint32_t nativeW, uint32_t nativeH, uint32_t maxW, uint32_t maxH,
+                                         int maxPercent, double vramCap, double density, double target,
+                                         bool slicesAllowed, bool fixedNative = false) {
+    OutputChainSize s;
+    s.slices = slicesAllowed && output_eyes_in_slices(nativeW, maxW);
+    s.cap = output_density_cap(nativeW, nativeH, maxW, maxH, maxPercent, s.slices);
+    if (vramCap >= 1) s.cap = std::min(s.cap, vramCap);
+    if (fixedNative) s.cap = 1;
+    s.want = std::clamp(std::max(density, target), 1.0, s.cap);
+    s.chainScale = output_chain_scale(s.want, s.cap);
+    // Both eyes side by side in the chain: each at most half its largest width; in slices, the whole width.
+    s.eyeMaxW = output_eye_max_width(maxW, s.slices);
+    s.eyeMaxH = output_eye_max_height(maxH);
+    s.eyeW = std::min(static_cast<uint32_t>(output_density_pixels(nativeW, s.chainScale, 1, 0)), s.eyeMaxW);
+    s.eyeH = std::min(static_cast<uint32_t>(output_density_pixels(nativeH, s.chainScale, 1, 0)), s.eyeMaxH);
+    return s;
 }
 
 }  // namespace simqvfr

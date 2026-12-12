@@ -363,6 +363,7 @@ void load_experiment() {
         experiment.focusLayerEdge =
             static_cast<float>(std::min(20u, GetPrivateProfileIntW(L"experiment", L"focus_layer_edge", 3, ini.c_str()))) /
             100.0f;
+        experiment.focusLayerWmr = GetPrivateProfileIntW(L"experiment", L"focus_layer_wmr", 0, ini.c_str()) != 0;
         const UINT alphaIni = GetPrivateProfileIntW(L"experiment", L"focus_layer_alpha", 99, ini.c_str());
         experiment.focusLayerAlphaAuto = alphaIni == 99;  // unset: by the runtime at xrCreateSession
         experiment.focusLayerAlpha = static_cast<int>(experiment.focusLayerAlphaAuto ? 8u : std::min(8u, alphaIni));
@@ -383,6 +384,19 @@ void load_experiment() {
              kAlphaModes[alphaMode],
              simqvfr::kDevBuild ? "(Ctrl+Alt+A cycles it)" : "",
              experiment.focusLayerEdge > 0 ? "" : "; edge 0: a hard opaque edge");
+    }
+    // [experiment] wmr_fixed_output (quad/fixed_output.h): unset auto (on for Windows Mixed Reality only, decided at
+    // xrCreateSession), 0 off, 1 on for any runtime (a test).
+    {
+        const UINT fixedIni = GetPrivateProfileIntW(L"experiment", L"wmr_fixed_output", 99, ini.c_str());
+        experiment.wmrFixedOutputSetting = fixedIni == 99 ? kFixedOutputAuto : (fixedIni ? 1 : 0);
+        if (fixedIni != 99)
+            logf(
+                "experiment: wmr_fixed_output=%d: the output at exactly the runtime's recommended eye size from the "
+                "first frame %s",
+                experiment.wmrFixedOutputSetting,
+                experiment.wmrFixedOutputSetting ? "forced on, on any runtime"
+                                                 : "forced off, also on Windows Mixed Reality");
     }
     // native_quad_views (auto by default): the runtime composes the four views if it offers quad views
     // (layer/native_quad.cpp). The instance already asked for the extension (native_quad_wanted); here only whether this

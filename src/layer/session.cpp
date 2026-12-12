@@ -24,6 +24,7 @@
 #include "probe/hang_watch.h"
 #include "probe/pass_census.h"
 #include "probe/vram_census.h"
+#include "quad/output_density.h"
 #include "quad/session_graphics.h"
 #include "xr.h"
 #include "layer/frame_latency.h"
@@ -85,22 +86,53 @@ TurboWait turboWait(qpc_ns);
 
 }  // namespace
 
+// The runtime's largest swapchain image (XrSystemGraphicsProperties), 0 x 0 when it doesn't say: the limit for an image
+// holding both eyes side by side. maxImageRectWidth/Height are a limit per projection view (quad/output_density.h).
+static void runtime_swapchain_max(XrInstance instance, XrSystemId system, uint32_t& width, uint32_t& height) {
+    width = height = 0;
+    PFN_xrVoidFunction function = nullptr;
+    if (!next.GetInstanceProcAddr ||
+        XR_FAILED(next.GetInstanceProcAddr(instance, "xrGetSystemProperties", &function)) || !function)
+        return;
+    XrSystemProperties properties{XR_TYPE_SYSTEM_PROPERTIES};
+    if (XR_FAILED(reinterpret_cast<PFN_xrGetSystemProperties>(function)(instance, system, &properties))) return;
+    width = properties.graphicsProperties.maxSwapchainImageWidth;
+    height = properties.graphicsProperties.maxSwapchainImageHeight;
+}
+
+// The runtime's name (xrGetInstanceProperties), "" when it doesn't say.
+static std::string runtime_name(XrInstance instance) {
+    XrInstanceProperties properties{XR_TYPE_INSTANCE_PROPERTIES};
+    PFN_xrVoidFunction function = nullptr;
+    const bool known = next.GetInstanceProcAddr &&
+                       XR_SUCCEEDED(next.GetInstanceProcAddr(instance, "xrGetInstanceProperties", &function)) &&
+                       function &&
+                       XR_SUCCEEDED(reinterpret_cast<PFN_xrGetInstanceProperties>(function)(instance, &properties));
+    return known ? properties.runtimeName : "";
+}
+
 XrResult XRAPI_CALL layerEnumerateViewConfigurationViews(XrInstance instance, XrSystemId system,
                                                          XrViewConfigurationType type, uint32_t capacity,
                                                          uint32_t* countOutput, XrViewConfigurationView* views) {
     XrResult r = next.EnumerateViewConfigurationViews(instance, system, type, capacity, countOutput, views);
     const bool stereo = XR_SUCCEEDED(r) && views && countOutput && *countOutput > 0 && capacity > 0 &&
                         type == XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
+    uint32_t maxSwapW = 0, maxSwapH = 0;
+    if (stereo) runtime_swapchain_max(instance, system, maxSwapW, maxSwapH);
     if (stereo) {
         std::lock_guard guard(quad.mutex);
         quad.nativeW = views[0].recommendedImageRectWidth;
         quad.nativeH = views[0].recommendedImageRectHeight;
         quad.maxW = views[0].maxImageRectWidth;
         quad.maxH = views[0].maxImageRectHeight;
+        quad.maxSwapW = maxSwapW;
+        quad.maxSwapH = maxSwapH;
         runtime_info(L"recommended_width", std::to_wstring(views[0].recommendedImageRectWidth));
         runtime_info(L"recommended_height", std::to_wstring(views[0].recommendedImageRectHeight));
         runtime_info(L"max_width", std::to_wstring(views[0].maxImageRectWidth));
         runtime_info(L"max_height", std::to_wstring(views[0].maxImageRectHeight));
+        runtime_info(L"max_swapchain_width", std::to_wstring(maxSwapW));
+        runtime_info(L"max_swapchain_height", std::to_wstring(maxSwapH));
     }
     // views4: ACE's "eye" holds one outer and one focus view side by side (views4_layout.h), so its
     // double-wide target holds all four.
@@ -140,13 +172,26 @@ XrResult XRAPI_CALL layerEnumerateViewConfigurationViews(XrInstance instance, Xr
              !layout.secondViewRoom ? ""
              : layout.secondViewBeside ? " (the outer view's shape: room for a focus view beside its eye)"
                                        : " (twice each way: room for a focus view beside its eye)");
-    if (XR_SUCCEEDED(r) && views && countOutput && (experiment.eyeScale != 1.0 || experiment.views4))
+    const bool resized = XR_SUCCEEDED(r) && views && countOutput && (experiment.eyeScale != 1.0 || experiment.views4);
+    // wmr fixed output (decided at xrCreateSession, after this): the runtime's largest image rect taken per view, not
+    // halved for ACE's double-wide swapchain (that cut the G2's eyes below recommended). Every other runtime as before.
+    const bool perView = resized && stereo && experiment.wmrFixedOutputSetting != 0 &&
+                         fixed_output_planned(experiment.wmrFixedOutputSetting, runtime_is_wmr(runtime_name(instance)),
+                                              experiment.focusLayer != 0, experiment.focusLayerWmr);
+    if (perView)
+        logf(
+            "wmr fixed output: the views offered within the runtime's largest image %ux%u per view%s, the pair within "
+            "its largest swapchain image %ux%u",
+            views[0].maxImageRectWidth, views[0].maxImageRectHeight, separate ? "" : " (not half of it)", maxSwapW,
+            maxSwapH);
+    if (resized)
         for (uint32_t i = 0; i < *countOutput && i < capacity; ++i) {
             // ACE's swapchain is double-wide, so twice the width must stay within the runtime's maximum (a game with
-            // separate views submits one view per eye).
-            const uint32_t maxWidth = views[i].maxImageRectWidth / (separate ? 1 : 2);
+            // separate views submits one view per eye); per view with wmr fixed output (quad/output_density.h).
+            const uint32_t maxWidth = output_offer_max_width(views[i].maxImageRectWidth, maxSwapW, !separate, perView);
+            const uint32_t maxHeight = output_offer_max_height(views[i].maxImageRectHeight, maxSwapH, perView);
             const uint32_t maxW = views[i].maxImageRectWidth ? std::max(64u, maxWidth) : UINT32_MAX;
-            const uint32_t maxH = views[i].maxImageRectHeight ? std::max(64u, views[i].maxImageRectHeight) : UINT32_MAX;
+            const uint32_t maxH = views[i].maxImageRectHeight ? std::max(64u, maxHeight) : UINT32_MAX;
             auto wanted = static_cast<uint32_t>(views[i].recommendedImageRectWidth * widthScale);
             auto wantedH = static_cast<uint32_t>(views[i].recommendedImageRectHeight * heightScale);
             // A game drawing both eyes side by side in its own targets (ACC's API path, its room offered): the pair within
@@ -174,9 +219,12 @@ XrResult XRAPI_CALL layerEnumerateViewConfigurationViews(XrInstance instance, Xr
         game->views_offered(views[0].recommendedImageRectWidth, views[0].recommendedImageRectHeight);
     if (XR_SUCCEEDED(r) && views && countOutput)
         for (uint32_t i = 0; i < *countOutput && i < capacity; ++i)
-            logf("xrEnumerateViewConfigurationViews type=%d view=%u recommended=%ux%u max=%ux%u samples=%u", type, i,
-                 views[i].recommendedImageRectWidth, views[i].recommendedImageRectHeight, views[i].maxImageRectWidth,
-                 views[i].maxImageRectHeight, views[i].recommendedSwapchainSampleCount);
+            logf(
+                "xrEnumerateViewConfigurationViews type=%d view=%u recommended=%ux%u max=%ux%u samples=%u "
+                "max_swapchain=%ux%u",
+                type, i, views[i].recommendedImageRectWidth, views[i].recommendedImageRectHeight,
+                views[i].maxImageRectWidth, views[i].maxImageRectHeight, views[i].recommendedSwapchainSampleCount,
+                maxSwapW, maxSwapH);
     // A baseline run sized to match a QVFR run's periphery eyes in pixels ([experiment] baseline_match=WxH, written by
     // the ACC test files from the QVFR run's log): the eye size it got next to the one it is meant to match.
     if (XR_SUCCEEDED(r) && views && stereo) {
@@ -194,16 +242,31 @@ XrResult XRAPI_CALL layerEnumerateViewConfigurationViews(XrInstance instance, Xr
     return r;
 }
 
+// focus_layer on Windows Mixed Reality: composed instead for the session. focus_layer submits the game's periphery at
+// its own size, smaller than the runtime's recommended one, and WMR shows such a projection view black
+// (recon: layer/wmr-output-size). [experiment] focus_layer_wmr=1 keeps it on for a test. At xrCreateSession, before
+// the game makes its swapchains: the output chain is then made as usual.
+static void focus_layer_for_runtime(XrInstance instance) {
+    const std::string name = runtime_name(instance);
+    if (!runtime_is_wmr(name)) return;
+    if (experiment.focusLayerWmr) {
+        log_line(
+            "focus_layer: kept on Windows Mixed Reality ([experiment] focus_layer_wmr=1, a test): it shows a "
+            "projection view smaller than its recommended size black");
+        return;
+    }
+    experiment.focusLayer = 0;
+    log_line(
+        "focus_layer: off on Windows Mixed Reality: it shows a projection view smaller than its recommended size "
+        "black; composed instead");
+}
+
 // focus_layer with focus_layer_alpha unset: how the runtime blends the focus layer's feather. Pimax's runtime blends
 // sRGB-encoded values and ignores XR_COMPOSITION_LAYER_UNPREMULTIPLIED_ALPHA_BIT (mode 7); SteamVR,
 // and any other runtime, as OpenXR says: in linear light (mode 8).
 static void focus_layer_alpha_for_runtime(XrInstance instance) {
-    XrInstanceProperties properties{XR_TYPE_INSTANCE_PROPERTIES};
-    PFN_xrVoidFunction function = nullptr;
-    const bool known = next.GetInstanceProcAddr &&
-                       XR_SUCCEEDED(next.GetInstanceProcAddr(instance, "xrGetInstanceProperties", &function)) && function &&
-                       XR_SUCCEEDED(reinterpret_cast<PFN_xrGetInstanceProperties>(function)(instance, &properties));
-    std::string name = known ? properties.runtimeName : "";
+    const std::string name = runtime_name(instance);
+    const bool known = !name.empty();
     std::string lower = name;
     std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     const bool encoded = lower.find("pimax") != std::string::npos;
@@ -219,12 +282,8 @@ static void focus_layer_alpha_for_runtime(XrInstance instance) {
 static void copy_at_release_for_runtime(XrInstance instance) {
     if (!experiment.views4ComposeD3D11 || game->qvfr_separate_views())
         return;  // not read from the game's swapchain image (LMU: its own eye images)
-    XrInstanceProperties properties{XR_TYPE_INSTANCE_PROPERTIES};
-    PFN_xrVoidFunction function = nullptr;
-    const bool known = next.GetInstanceProcAddr &&
-                       XR_SUCCEEDED(next.GetInstanceProcAddr(instance, "xrGetInstanceProperties", &function)) && function &&
-                       XR_SUCCEEDED(reinterpret_cast<PFN_xrGetInstanceProperties>(function)(instance, &properties));
-    const std::string name = known ? properties.runtimeName : "";
+    const std::string name = runtime_name(instance);
+    const bool known = !name.empty();
     std::string lower = name;
     std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     experiment.copyAtRelease = lower.find("varjo") != std::string::npos;
@@ -242,6 +301,9 @@ XrResult XRAPI_CALL layerCreateSession(XrInstance instance, const XrSessionCreat
         gaze_session_created(instance, info->systemId);
     if (XR_SUCCEEDED(r))
         native_quad_plan(instance, info->systemId);  // begun as a quad view session if the runtime composes them
+    if (XR_SUCCEEDED(r) && experiment.focusLayer) focus_layer_for_runtime(instance);
+    // After focus_layer, before the game makes its swapchains: the output chain's size (views4_output_chain) follows it.
+    if (XR_SUCCEEDED(r)) fixed_output_for_runtime(runtime_name(instance));
     if (XR_SUCCEEDED(r) && experiment.focusLayer && experiment.focusLayerAlphaAuto)
         focus_layer_alpha_for_runtime(instance);
     if (XR_SUCCEEDED(r) && experiment.copyAtReleaseAuto)
@@ -425,6 +487,7 @@ XrResult XRAPI_CALL layerDestroySession(XrSession session) {
         quad.upPending = {};
         quad.upW = quad.upH = quad.upWantW = quad.upWantH = 0;
         quad.upFailed = quad.layerPeripheryOwn = false;
+        fixed_output_reset();
         quad.appImages.clear();
         quad.outImages.clear();
         quad.fgEyes.clear();
@@ -852,6 +915,7 @@ XrResult XRAPI_CALL layerDestroySwapchain(XrSwapchain swapchain) {
         quad.upPending = {};
         quad.upW = quad.upH = quad.upWantW = quad.upWantH = 0;
         quad.upFailed = quad.layerPeripheryOwn = false;
+            fixed_output_reset();
             quad.appImages.clear();
             quad.outImages.clear();
             quad.fgEyes.clear();

@@ -113,6 +113,11 @@ bool QuadCompositor::initialize(ID3D12Device* device, ID3D12CommandQueue* queue,
         logf("compositor: pipeline state failed for format %d", viewFormat);
         return false;
     }
+    {  // draw_scaled: UpscalePS into the view format (wmr fixed output only: refused without it)
+        D3D12_GRAPHICS_PIPELINE_STATE_DESC scaled = pso;
+        scaled.PS = {upscalePs->GetBufferPointer(), upscalePs->GetBufferSize()};
+        if (FAILED(device->CreateGraphicsPipelineState(&scaled, IID_PPV_ARGS(&scalePipeline_)))) scalePipeline_.Reset();
+    }
     // The helmet layer: into its own swapchain image, no blending (it carries its own alpha).
     {
         D3D12_GRAPHICS_PIPELINE_STATE_DESC layer = pso;
@@ -537,6 +542,61 @@ bool QuadCompositor::draw_periphery_upscale(ID3D12Resource* target, const float 
     return submit(*slot);
 }
 
+bool QuadCompositor::draw_scaled(ID3D12Resource* source, ID3D12Resource* target, const float (&src)[2][4],
+                                 const int (&dst)[2][4]) {
+    if (!ready_ || !scalePipeline_ || !source || !target) return false;
+    const UINT slotIndex = slotIndex_ % kSlots;
+    Slot* slot = next_slot();
+    if (!slot) return false;
+    bind_sources(slotIndex, source);
+    {  // the source in the outer view's place (t0, which UpscalePS reads)
+        const D3D12_RESOURCE_DESC d = source->GetDesc();
+        D3D12_SHADER_RESOURCE_VIEW_DESC v = {};
+        v.Format = is_typeless_colour(d.Format) ? viewFormat_ : d.Format;
+        v.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+        v.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        v.Texture2D.MipLevels = 1;
+        device_->CreateShaderResourceView(source, &v, srv_cpu(slotIndex * kSrvsPerSlot));
+    }
+    D3D12_CPU_DESCRIPTOR_HANDLE rtv = rtvHeap_->GetCPUDescriptorHandleForHeapStart();
+    rtv.ptr += static_cast<SIZE_T>(slotIndex) * rtvIncrement_;
+    const D3D12_RESOURCE_DESC targetDesc = target->GetDesc();
+    D3D12_RENDER_TARGET_VIEW_DESC rtvDesc = {};
+    rtvDesc.Format = is_typeless_colour(targetDesc.Format) ? viewFormat_ : targetDesc.Format;
+    rtvDesc.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
+    device_->CreateRenderTargetView(target, &rtvDesc, rtv);
+    ID3D12GraphicsCommandList* list = slot->list.Get();
+    D3D12_RESOURCE_BARRIER toRead =
+        transition(source, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    list->ResourceBarrier(1, &toRead);
+    ID3D12DescriptorHeap* heaps[] = {srvHeap_.Get()};
+    list->SetDescriptorHeaps(1, heaps);
+    list->SetGraphicsRootSignature(rootSignature_.Get());
+    list->SetGraphicsRootDescriptorTable(1, srv_gpu(slotIndex * kSrvsPerSlot));
+    list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    list->SetPipelineState(scalePipeline_.Get());
+    list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
+    for (int eye = 0; eye < 2; ++eye) {
+        float constants[kConstants] = {};
+        for (int i = 0; i < 4; ++i) constants[20 + i] = src[eye][i];  // outerSrc
+        const D3D12_VIEWPORT vp{static_cast<float>(dst[eye][0]),
+                                static_cast<float>(dst[eye][1]),
+                                static_cast<float>(dst[eye][2]),
+                                static_cast<float>(dst[eye][3]),
+                                0,
+                                1};
+        const D3D12_RECT scissor{dst[eye][0], dst[eye][1], dst[eye][0] + dst[eye][2], dst[eye][1] + dst[eye][3]};
+        list->RSSetViewports(1, &vp);
+        list->RSSetScissorRects(1, &scissor);
+        list->SetGraphicsRoot32BitConstants(0, kComposeRootConstants, constants, 0);
+        list->DrawInstanced(3, 1, 0, 0);
+    }
+    D3D12_RESOURCE_BARRIER back =
+        transition(source, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    list->ResourceBarrier(1, &back);
+    return submit(*slot);
+}
+
 bool QuadCompositor::read_light(float (&rgb)[2][4][3]) {
     if (!lightCopyFence_ || !fence_ || fence_->GetCompletedValue() < lightCopyFence_)
         return false;
@@ -831,6 +891,7 @@ void QuadCompositor::shutdown() {
         helmetLayerPipeline_.Detach();
         focusLayerPipeline_.Detach();
         upscalePipeline_.Detach();
+        scalePipeline_.Detach();
         pipeline_.Detach();
         rootSignature_.Detach();
         srvHeap_.Detach();
@@ -852,6 +913,7 @@ void QuadCompositor::shutdown() {
     helmetLayerPipeline_.Reset();
     focusLayerPipeline_.Reset();
     upscalePipeline_.Reset();
+    scalePipeline_.Reset();
     lightFresh_ = true;
     pipeline_.Reset();
     rootSignature_.Reset();

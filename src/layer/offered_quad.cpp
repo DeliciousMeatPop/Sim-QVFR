@@ -30,6 +30,7 @@
 #include "quad/focus_converge.h"
 #include "quad/focus_offset.h"
 #include "quad/focus_turn.h"
+#include "quad/output_density.h"
 #include "log.h"
 #include "xr.h"
 #include "layer/layer.h"
@@ -138,12 +139,10 @@ bool composer_start(XrSession session, const Chain& source) {
         std::lock_guard guard(quad.mutex);
         device = quad.device;
         queue = quad.queue;
-        composer.eyeW = quad.nativeW;
-        composer.eyeH = quad.nativeH;
-        if (quad.maxW)
-            composer.eyeW = std::min(composer.eyeW, quad.maxW / 2);
-        if (quad.maxH)
-            composer.eyeH = std::min(composer.eyeH, quad.maxH);
+        // Both eyes side by side within the runtime's largest image; with wmr fixed output each within its largest
+        // view, the pair within its largest swapchain image (quad/output_density.h).
+        composer.eyeW = output_composer_eye_width(quad.nativeW, quad.maxW, quad.maxSwapW, experiment.fixedOutput);
+        composer.eyeH = output_composer_eye_height(quad.nativeH, quad.maxH, quad.maxSwapH, experiment.fixedOutput);
     }
     if (!device || !queue) {
         composer_fail("not a D3D12 session");

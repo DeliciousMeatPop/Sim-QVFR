@@ -37,17 +37,15 @@ namespace simqvfr::layer {
 // this frame's output scale (quad/output_density.h), or with the FOV crop its kept share (the same density over the
 // cropped FOV). The crop ACE located its views with, so a live change follows ACE's frames (at most a frame apart).
 XrExtent2Di views4_output_extent(const OutputDensity& d) {
+    // wmr fixed output: always the whole recommended eye (with the FOV crop, the cropped FOV over all of it).
+    if (experiment.fixedOutput && quad.nativeW && quad.nativeH)
+        return {static_cast<int32_t>(quad.nativeW), static_cast<int32_t>(quad.nativeH)};
     const double scale = std::max(1.0, d.scale);
     return {output_density_pixels(quad.nativeW, scale, quad.v4Crop.kept_width(), d.eyeW),
             output_density_pixels(quad.nativeH, scale, quad.v4Crop.kept_height(), d.eyeH)};
 }
 
 void views4_output_chain(OutputDensity& d, bool slicesAllowed) {
-    d.slices = slicesAllowed && output_eyes_in_slices(quad.nativeW, quad.maxW);
-    d.cap = output_density_cap(quad.nativeW, quad.nativeH, quad.maxW, quad.maxH,
-                               experiment.outputDensityMax.load(std::memory_order_relaxed), d.slices);
-    if (d.vramCap >= 1)
-        d.cap = std::min(d.cap, d.vramCap);
     // The launch focus density: the focus views' size against the native eye over the box's share of the FOV.
     const Views4Layout& launch = experiment.views4Layout;
     double density = 1;
@@ -55,17 +53,43 @@ void views4_output_chain(OutputDensity& d, bool slicesAllowed) {
         density = std::max(density, launch.focus / experiment.focusFraction);
     if (experiment.focus_y() > 0)
         density = std::max(density, launch.focusHeight / experiment.focus_y());
-    const double want = std::clamp(std::max(density, d.target), 1.0, d.cap);
-    d.chainScale = output_chain_scale(want, d.cap);
-    d.eyeW = static_cast<uint32_t>(output_density_pixels(quad.nativeW, d.chainScale, 1, 0));
-    d.eyeH = static_cast<uint32_t>(output_density_pixels(quad.nativeH, d.chainScale, 1, 0));
-    // Both eyes side by side in the chain: each at most half its largest width (quad/output_density.h); in slices, the
-    // whole width.
-    d.eyeW = std::min(d.eyeW, output_eye_max_width(quad.maxW, d.slices));
-    d.eyeH = std::min(d.eyeH, output_eye_max_height(quad.maxH));
+    // wmr fixed output: the cap at the native eye, whatever the focus views' density.
+    const OutputChainSize s =
+        output_chain_size(quad.nativeW, quad.nativeH, quad.maxW, quad.maxH,
+                          experiment.outputDensityMax.load(std::memory_order_relaxed), d.vramCap, density, d.target,
+                          slicesAllowed, experiment.fixedOutput);
+    d.slices = s.slices;
+    d.cap = s.cap;
+    d.chainScale = s.chainScale;
+    d.eyeW = s.eyeW;
+    d.eyeH = s.eyeH;
+    const FixedOutputChain fixed =
+        fixed_output_chain(quad.nativeW, quad.nativeH, quad.maxSwapW, quad.maxSwapH, slicesAllowed);
+    const bool fixedEye = experiment.fixedOutput && fixed.eyeW && fixed.eyeH;
+    if (fixedEye) {  // exactly the recommended eye, never cut to a cap
+        d.eyeW = fixed.eyeW;
+        d.eyeH = fixed.eyeH;
+        d.slices = fixed.slices;
+    }
     if (d.wanted <= 0)  // the first chain: the launch density until a composition measures it
-        d.target = output_density_next(want, 1, d.cap);
+        d.target = output_density_next(s.want, 1, d.cap);
     d.scale = std::min(d.target, d.chainScale);
+    logf(
+        "output size: eye %ux%u (%.0f%% of the native %ux%u), chain %ux%u%s; %s (the runtime's largest image %ux%u, "
+        "largest swapchain image %ux%u)",
+        d.eyeW, d.eyeH, d.chainScale * 100, quad.nativeW, quad.nativeH, d.slices ? d.eyeW : 2 * d.eyeW, d.eyeH,
+        d.slices ? " x 2 slices" : " side by side",
+        fixedEye ? "wmr fixed output: the recommended eye, not capped"
+        : s.slices ? "each eye at most the runtime's largest image (a slice each)"
+                   : "each eye at most half the runtime's largest image (both side by side)",
+        quad.maxW, quad.maxH, quad.maxSwapW, quad.maxSwapH);
+    if (experiment.fixedOutput)
+        logf(
+            "wmr fixed output: the output at the runtime's recommended %ux%u per eye from the first frame, the same "
+            "every frame (Windows Mixed Reality shows a smaller or changing projection view black); the focus views "
+            "still rendered at %.0f%%%s",
+            quad.nativeW, quad.nativeH, density * 100,
+            fixed.fits ? "" : " (that chain is larger than the runtime's largest swapchain image: it may be refused)");
 }
 
 void views4_output_density(OutputDensity& d, const char* who) {
@@ -73,6 +97,7 @@ void views4_output_density(OutputDensity& d, const char* who) {
                                experiment.outputDensityMax.load(std::memory_order_relaxed), d.slices);
     if (d.vramCap >= 1)
         d.cap = std::min(d.cap, d.vramCap);
+    if (experiment.fixedOutput) d.cap = 1;  // wmr fixed output (views4_output_chain)
     d.wanted = d.wanting;
     d.wanting = 0;
     if (d.wanted > 0)
@@ -399,16 +424,26 @@ bool replay_focus_layer(FocusImages* images, ID3D12Resource* focusImage, D3D12_R
 // FOV it was located with), the focus view the probe's image (its half), over the box centred on the eye's forward
 // axis, unturned (the probe's replay renders it there). Composed into the output chain at native size, on ACE's queue.
 void replay_compose() {
-    quad.v4Composed = quad.v4Layered = false;
-    if ((!quad.outChain && !quad.outDeferred) || quad.appAcquired >= quad.appImages.size() || !quad.v4FovValid)
+    quad.v4Composed = quad.v4Layered = quad.v4Upscaled = false;
+    quad.fixedWhy = nullptr;
+    if ((!quad.outChain && !quad.outDeferred) || quad.appAcquired >= quad.appImages.size()) return;
+    // Nothing composed this frame: ACE's eyes go to the headset as they are, or with wmr fixed output enlarged into our
+    // chain (fixed_output_upscale_eyes; menus, loading, the frames before the first focus image).
+    if (!quad.v4FovValid) {
+        fixed_output_upscale_eyes("no located views yet");
         return;
+    }
     FocusImages* images = focus_images();
-    if (!images)
+    if (!images) {
+        fixed_output_upscale_eyes("no focus images");
         return;
+    }
     images->eye_allow(false);  // until this frame is composed: the uncomposed fallback shows ACE's whole image
     FocusImage focus;
-    if (!images->focus_image(focus))
-        return;  // no focus image yet: ACE's eyes go to the headset as they are
+    if (!images->focus_image(focus)) {
+        fixed_output_upscale_eyes("no focus image this frame");
+        return;
+    }
     ID3D12Resource* focusImage = focus.image;
     const D3D12_RESOURCE_STATES focusState = static_cast<D3D12_RESOURCE_STATES>(focus.state);
     const double box = focus.box, boxY = focus.boxY;
@@ -866,6 +901,7 @@ XrResult views4_submit(XrSession session, const XrFrameEndInfo* info) {
                     copy[v].subImage.imageRect = {{static_cast<int32_t>(v * eyeW), 0}, quad.v4Extent[v]};
                     copy[v].subImage.imageArrayIndex = 0;
                 }
+                if (experiment.fixedOutput && experiment.replayCompose) fixed_output_composed(proj, copy.data());
                 projections.push_back(*proj);
                 projections.back().views = copy.data();
                 layers[i] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&projections.back());
@@ -874,6 +910,20 @@ XrResult views4_submit(XrSession session, const XrFrameEndInfo* info) {
                     layer_trace(proj, copy.data(), nullptr, 0, info->displayTime, false);
                 }
                 views4_helmet_submit(session, static_cast<int>(i), helmetLayers, helmetCount, helmetAfter);
+                continue;
+            }
+            // wmr fixed output, ACE's API path: a frame not composed still goes out on our chain at the recommended
+            // size (ACE's eyes enlarged into it this frame, or its last image again); ACE's chain only before ours
+            // ever held an image (logged).
+            if (experiment.fixedOutput && experiment.replayCompose && quad.outChain &&
+                proj->views[0].subImage.swapchain == quad.appChain && fixed_output_submit(proj, copy)) {
+                projections.push_back(*proj);
+                projections.back().views = copy.data();
+                layers[i] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&projections.back());
+                if (quad.traceFrames > 0) {
+                    --quad.traceFrames;
+                    layer_trace(proj, copy.data(), nullptr, 0, info->displayTime, false);
+                }
                 continue;
             }
         }
