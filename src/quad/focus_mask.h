@@ -41,6 +41,23 @@ inline FocusArea focus_area_from(const FocusShapeWords& words, double cornerRadi
     return a;
 }
 
+// The focus mask as the layer hands it to the game (qvfr_set_focus_mask), at launch and on every live change.
+struct FocusMaskHanded {
+    bool on = false;
+    FocusArea area;
+    int margin = 0;
+    bool operator==(const FocusMaskHanded&) const = default;
+};
+
+// Whether `now` differs from what was handed over last (nothing yet: it does), keeping it as the last: the live path logs
+// only a change. The game is handed every value anyway (its setter only stores it).
+inline bool focus_mask_changed(FocusMaskHanded& last, bool& handed, const FocusMaskHanded& now) {
+    const bool changed = !handed || !(last == now);
+    last = now;
+    handed = true;
+    return changed;
+}
+
 // compose_shader.h's inside_box on the CPU: how far inside the focus area the point f is (0..1 across the box, y down),
 // in the shader's own measure; negative outside. Kept equal to the shader's (tests/focus_mask_test.cpp holds the two
 // side by side).
