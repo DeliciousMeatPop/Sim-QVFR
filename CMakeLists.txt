@@ -788,6 +788,11 @@ sim_qvfr_test(ace_indirect_kind_test tests/ace_indirect_kind_test.cpp)
 target_include_directories(ace_indirect_kind_test PRIVATE src)
 target_compile_definitions(ace_indirect_kind_test PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_compile_options(ace_indirect_kind_test PRIVATE /W4 /permissive- /utf-8)
+# Offline check of the shader container name rules: a DXIL metadata string at any bit, whole names, only in the parts
+# that hold names, bad part tables; 0.9's sky digest (tests/ace_shader_names_test.cpp).
+sim_qvfr_test(ace_shader_names_test tests/ace_shader_names_test.cpp)
+target_include_directories(ace_shader_names_test PRIVATE src)
+target_compile_options(ace_shader_names_test PRIVATE /W4 /permissive- /utf-8)
 # Offline check of the DRED op naming: the running op after a list's SetMarkers, a focus replay's op table
 # (tests/dred_ops_test.cpp).
 sim_qvfr_test(dred_ops_test tests/dred_ops_test.cpp)
