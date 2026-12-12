@@ -73,6 +73,7 @@ simqvfr::ReplayFocusSettings read_switches(const FocusImagesStart& s) {
     f.gpuSteps = read_uint(ini, L"replay_gpu_steps", 0) != 0;
     f.maskAb = read_uint(ini, L"replay_mask_ab", 0) != 0 && f.gpuSteps;
     f.recordTiming = read_uint(ini, L"replay_record_timing", 0) != 0;
+    f.barrierTrace = read_uint(ini, L"ace_replay_barrier_trace", 0) != 0;
     f.dredMarks = read_uint(ini, L"dred", 0) != 0;  // (the core reads it too: its DRED report)
     f.opCensus = read_uint(ini, L"replay_op_census", 0) != 0;
     f.cullProbe = read_uint(ini, L"replay_cull_probe", 0) != 0;
@@ -114,8 +115,9 @@ public:
             simqvfr::replay_mirror_early_hooks();
         else if (s.mode == 3 && tiles)
             simqvfr::log_line("replay mirror: replay_mirror=0 (a test): our slots in ACE's own heap, as before 2.0.1");
-        if (s.mode == 3 && ((sky && tiles) || tyres))
-            simqvfr::replay_probe_early_sky();  // before the game makes its device and loads its pipelines
+        // Before the game makes its device and loads its pipelines; the tiles need the pipeline hooks too (their pass
+        // labels are dropped where the game makes a pipeline again).
+        if (s.mode == 3 && (tiles || tyres)) simqvfr::replay_probe_early_sky((sky && tiles) || tyres);
         if (s.mode == 3)  // before the game makes its command signatures and buffers
             simqvfr::ace_amd_diag_early_hooks(read_uint(ini, L"dred", 0) != 0 ||
                                               read_uint(ini, L"replay_op_census", 0) != 0);

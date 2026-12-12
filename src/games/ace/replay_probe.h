@@ -126,6 +126,9 @@ struct ReplayFocusSettings {
     bool recordTiming = false;    // replay_record_timing=1 (diagnostic): where the CPU time recording the focus scene
                                   // replays goes (lock wait, work under the lock, setup, re-emission, its sky checks,
                                   // Close), logged every 900 frames at debug level ("replay record:")
+    bool barrierTrace = false;    // ace_replay_barrier_trace=1 (diagnostic): the shadow and tiles steps' depth barriers,
+                                  // our MSAA depth resolve made again and pipeline kind labels dropped or found stale
+                                  // ("replay trace:")
     uint32_t constDump = 0;       // replay_const_dump: dump frames of ACE's raw root-1 constants (replay_const_dump.cpp)
     uint64_t constDumpFirst = 3600;  // replay_const_dump_first: the first of them
     int diagMode = 0;            // replay_diag value (2: our MSAA refraction source only before samples 1, 3, ...)
@@ -177,10 +180,11 @@ std::string replay_probe_msaa_note();
 bool replay_probe_start(ID3D12Device* device, int mode, ID3D12CommandQueue* queue = nullptr,
                         const ReplayFocusSettings& focus = {});
 void replay_probe_frame_end();
-// At instance creation (before the game makes its D3D12 device and pipelines): the sky patch's hooks (pipeline creation,
-// pipeline-library loads, constant-buffer views) on D3D12's shared device vtable, through a throwaway device. The game's
-// pipelines come from its PSO cache before the session; hooks installed at the session see none of them.
-void replay_probe_early_sky();
+// At instance creation (before the game makes its D3D12 device and pipelines): the hooks on pipeline creation,
+// pipeline-library loads and constant-buffer views, on D3D12's shared device vtable, through a throwaway device. The
+// game's pipelines come from its PSO cache before the session; hooks installed at the session see none of them.
+// `skyCbvs`: every constant-buffer view's desc is kept (the sky, tyres); otherwise only checked against our slots.
+void replay_probe_early_sky(bool skyCbvs);
 // At instance creation too: ACE's command signatures followed from their creation, so the focus replays know which
 // indirect calls run compute work and leave them out (recon: ace/amd-device-hung). `diag` (dred=1 or
 // replay_op_census=1): each signature's layout kept and ACE's buffers followed too, for the "ace amd diag:" lines.

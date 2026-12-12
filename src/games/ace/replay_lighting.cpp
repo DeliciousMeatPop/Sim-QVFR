@@ -11,6 +11,7 @@
 #include "fingerprint.h"
 #include "fingerprint_gate.h"
 #include "replay_mirror.h"
+#include "replay_rest.h"
 #include "replay_shaders.h"
 
 namespace simqvfr::replay_detail {
@@ -95,14 +96,48 @@ const Twin* scene_depth_twin() {
     return best;
 }
 
-// Our single-sample resolves rest as shader resources; twins rest as their kind (`otherwise`).
+// Our single-sample resolves rest as shader resources; twins rest as their kind (`otherwise`). Decided from the
+// resource too: a resolve retired since (made again on another thread) no longer matches by identity, and taken for a
+// depth twin it got a DEPTH_WRITE barrier, which its flags don't allow.
 D3D12_RESOURCE_STATES rest_of(ID3D12Resource* r, D3D12_RESOURCE_STATES otherwise) {
     if (r && (r == focus.resolvedDepth.Get() || r == focus.resolvedVelocity.Get() || r == focus.closestDepth.Get()))
         return D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-    return otherwise;
+    return r ? rest_by_flags(r->GetDesc().Flags, otherwise) : otherwise;
 }
 
 namespace {
+// ace_replay_barrier_trace: a step's depth barriers, for its first recordings after its depth or our resolve changed.
+struct BarrierTrace {
+    ID3D12Resource *depth = nullptr, *resolved = nullptr;
+    int left = 0;
+};
+void trace_barrier(BarrierTrace& t, const char* step, ID3D12Resource* res, D3D12_RESOURCE_STATES from,
+                   D3D12_RESOURCE_STATES to) {
+    if (!focus.settings.barrierTrace || !res) return;
+    AcquireSRWLockExclusive(&focus.lock);
+    ID3D12Resource* const resolved = focus.resolvedDepth.Get();
+    if (res != t.depth || resolved != t.resolved) {
+        t.depth = res;
+        t.resolved = resolved;
+        constexpr int kTracedRecordings = 8;
+        t.left = 2 * kTracedRecordings;  // two barriers a recording
+    }
+    const bool say = t.left > 0;
+    if (say) --t.left;
+    ReleaseSRWLockExclusive(&focus.lock);
+    if (!say) return;
+    const D3D12_RESOURCE_DESC d = res->GetDesc();
+    logf(
+        "replay trace: %s barrier res %p (fmt %d, samples %u, flags DS%d UAV%d RT%d) 0x%x -> 0x%x, resolvedDepth now "
+        "%p (same %d)",
+        step, static_cast<void*>(res), static_cast<int>(d.Format), d.SampleDesc.Count,
+        (d.Flags & D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL) ? 1 : 0,
+        (d.Flags & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS) ? 1 : 0,
+        (d.Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET) ? 1 : 0, static_cast<unsigned>(from),
+        static_cast<unsigned>(to), static_cast<void*>(resolved), res == resolved ? 1 : 0);
+}
+BarrierTrace tilesTrace, shadowTrace;  // (under focus.lock)
+
 // Under focus.lock: our tile resources and descriptors for this frame's tile passes; the game's tile-list indices.
 const Twin* focus_tiles_prepare(const Stream::TileDispatch& frustums) {
     if (focus.tilesBroken || !focus.bindlessBase.ptr || !frustums.heap)
@@ -254,7 +289,10 @@ void focus_tiles_record(List* gameList, const Stream& s) {
     }
     Replay* r = nullptr;
     UINT fw = 0, fh = 0;
-    ID3D12Resource* depth = nullptr;
+    // The depth and its rest state taken together under the lock: our MSAA resolve may be made again on another thread
+    // meanwhile (rest_of would then no longer know it as ours), and held until the list is recorded.
+    ComPtr<ID3D12Resource> depthHeld;
+    D3D12_RESOURCE_STATES depthRest = D3D12_RESOURCE_STATE_DEPTH_WRITE;
     bool fromShaderResource = false;
     AcquireSRWLockExclusive(&focus.lock);
     const Twin* twin = focus_tiles_prepare(*fr[0]);
@@ -274,13 +312,15 @@ void focus_tiles_record(List* gameList, const Stream& s) {
     if (r) {
         fw = twin->focusW;
         fh = twin->focusH;
-        depth = twin->focus.Get();
+        depthHeld = twin->focus;
+        depthRest = rest_of(depthHeld.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE);
         fromShaderResource = focus.tilesShaderResource;
         focus.tilesShaderResource = true;
     }
     ReleaseSRWLockExclusive(&focus.lock);
     if (!r)
         return;
+    ID3D12Resource* const depth = depthHeld.Get();
     const UINT ftx = (fw + 15) / 16, fty = (fh + 15) / 16;  // the focus views' tiles (per eye)
     inReplay = true;
     r->allocator->Reset();
@@ -289,7 +329,8 @@ void focus_tiles_record(List* gameList, const Stream& s) {
     gpu_stamp(l, kStepTiles);
     ID3D12DescriptorHeap* heaps[] = {list_heap()};
     l->SetDescriptorHeaps(1, heaps);
-    barrier(l, depth, rest_of(depth, D3D12_RESOURCE_STATE_DEPTH_WRITE), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    trace_barrier(tilesTrace, "tiles", depth, depthRest, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    barrier(l, depth, depthRest, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     if (fromShaderResource)
         for (int e = 0; e < 2; ++e)
             for (ID3D12Resource* b : {focus.opaque[e].Get(), focus.transparent[e].Get()})
@@ -371,7 +412,8 @@ void focus_tiles_record(List* gameList, const Stream& s) {
     for (int e = 0; e < 2; ++e)
         for (ID3D12Resource* b : {focus.opaque[e].Get(), focus.transparent[e].Get()})
             barrier(l, b, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
-    barrier(l, depth, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, rest_of(depth, D3D12_RESOURCE_STATE_DEPTH_WRITE));
+    trace_barrier(tilesTrace, "tiles", depth, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, depthRest);
+    barrier(l, depth, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, depthRest);
     l->Close();
     inReplay = false;
     AcquireSRWLockExclusive(&focus.lock);
@@ -911,7 +953,8 @@ void focus_shadow_record(List* gameList, const Stream& s) {
     if (!normalsPass || s.shadowDraws.size() < 2 || !normalsPass->cbv2)
         return;
     Replay* r = nullptr;
-    ID3D12Resource* depth = nullptr;
+    ComPtr<ID3D12Resource> depthHeld;  // and its rest state: taken together under the lock (focus_tiles_record)
+    D3D12_RESOURCE_STATES depthRest = D3D12_RESOURCE_STATE_DEPTH_WRITE;
     UINT fw = 0, fh = 0;
     AcquireSRWLockExclusive(&focus.lock);
     const Twin* twin = scene_depth_twin();
@@ -928,7 +971,8 @@ void focus_shadow_record(List* gameList, const Stream& s) {
     if (ok) {
         fw = twin->focusW;
         fh = twin->focusH;
-        depth = twin->focus.Get();
+        depthHeld = twin->focus;
+        depthRest = rest_of(depthHeld.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE);
         if (!focus.normals || fw != focus.shadowFw || fh != focus.shadowFh || full != focus.shadowFull) {
             retire(focus.normals.Get());
             retire(focus.shadow.Get());
@@ -985,6 +1029,7 @@ void focus_shadow_record(List* gameList, const Stream& s) {
     ReleaseSRWLockExclusive(&focus.lock);
     if (!r)
         return;
+    ID3D12Resource* const depth = depthHeld.Get();
     inReplay = true;
     r->allocator->Reset();
     List* l = r->list.Get();
@@ -1032,7 +1077,8 @@ void focus_shadow_record(List* gameList, const Stream& s) {
     const_dump_record_kind(l, mine[0], true, 7);
     // 2. ACE's normal reconstruction from our focus depth into our normals.
     const D3D12_RESOURCE_STATES read = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-    barrier(l, depth, rest_of(depth, D3D12_RESOURCE_STATE_DEPTH_WRITE), read);
+    trace_barrier(shadowTrace, "shadow", depth, depthRest, read);
+    barrier(l, depth, depthRest, read);
     barrier(l, focus.normals.Get(), D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     l->SetComputeRootSignature(normalsPass->root);
     l->SetPipelineState(normalsPass->pso);
@@ -1072,7 +1118,8 @@ void focus_shadow_record(List* gameList, const Stream& s) {
         l->DrawInstanced(3, 1, 0, 0);
     }
     barrier(l, focus.shadow.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
-    barrier(l, depth, read, rest_of(depth, D3D12_RESOURCE_STATE_DEPTH_WRITE));
+    trace_barrier(shadowTrace, "shadow", depth, read, depthRest);
+    barrier(l, depth, read, depthRest);
     barrier(l, focus.shadowConstants.Get(), D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     l->Close();
     inReplay = false;

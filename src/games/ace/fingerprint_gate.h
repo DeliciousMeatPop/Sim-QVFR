@@ -32,6 +32,10 @@ bool ace_fingerprint_scene_root(ID3D12RootSignature* root);
 // pair (checked once). False: the gate is closed (this one, or another, failed): the caller leaves the call as ACE
 // made it.
 bool ace_fingerprint_pass(int kind, ID3D12RootSignature* root);
+// As ace_fingerprint_pass, for a kind labelled from the pipeline's name earlier (cached by its address). On a mismatch,
+// `name_kind(ctx)` reads the pipeline's name again: when it no longer names `kind` (the game made another pipeline at
+// a freed one's address), that is no failure: `kind` becomes the name's kind, which is checked instead.
+bool ace_fingerprint_pass_labelled(int& kind, ID3D12RootSignature* root, int (*name_kind)(void* ctx), void* ctx);
 // pass_constants (replay_const_dump.cpp): ACE's pass constants read back from the first stereo scene list, `ok` when
 // they are in the row layout in use (`why`: what was checked, and what didn't match).
 void ace_fingerprint_pass_constants(bool ok, const std::string& why);
@@ -49,5 +53,7 @@ bool ace_fingerprints_take_notice();
 void ace_fingerprints_reset_for_tests(bool verified, int forced = -1);
 // Offline tests: the gate open (the replay tests' WARP lists recorded as ACE's would be).
 void ace_fingerprints_open_for_tests();
+// Offline tests: whether the last failure recorded would have been remembered for an unverified exe.
+bool ace_fingerprints_last_failure_remembered_for_tests();
 
 }  // namespace simqvfr

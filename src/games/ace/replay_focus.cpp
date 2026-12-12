@@ -1148,8 +1148,8 @@ bool add_twin(const ViewInfo& v, const Stream* s) {
     else if (t.name.rfind("oit", 0) == 0)
         logf("replay focus: twin of %s made for the OIT composite (no list drawing into it was replayed since the rebuild)",
              t.name.c_str());
+    t.made = twinsMade.fetch_add(1) + 1;
     focus.twins.emplace(v.resource.Get(), std::move(t));
-    twinsMade.fetch_add(1);
     return true;
 }
 
@@ -1326,6 +1326,47 @@ bool focus_prepare(const Stream& s) {
         changed = true;
         if (!slots_writable())
             return false;
+    }
+    // A new multisampled target just like a twinned one of its name while that one is still held: the game made its
+    // targets again before releasing the old ones (a window mode switch), so the release check above has not fired.
+    // Two twins of one name had our MSAA resolve pick one by hash order, flip-flop and remake itself mid-frame (a
+    // barrier of a step still holding the old one failed the list's Close). Everything of ours is made again, as on a
+    // release; not again within 300 frames (the game drawing to both: the newest twin is used meanwhile).
+    for (const SIZE_T h : s.targets) {
+        const ViewInfo& v = focus.views[h];
+        if (focus.twins.count(v.resource.Get())) continue;
+        const D3D12_RESOURCE_DESC d = v.resource->GetDesc();
+        if (d.SampleDesc.Count < 2) continue;
+        const std::string newName = debug_name(v.resource.Get());
+        ID3D12Resource* older = nullptr;
+        for (const auto& [game, o] : focus.twins)
+            if (o.name == newName && o.depth == v.depth && o.gameDesc.SampleDesc.Count == d.SampleDesc.Count &&
+                o.gameDesc.Width == d.Width && o.gameDesc.Height == d.Height && o.gameDesc.Format == d.Format) {
+                older = game;
+                break;
+            }
+        if (!older) continue;
+        constexpr uint64_t kDuplicateRebuildFrames = 300;
+        static uint64_t lastDuplicateRebuild = UINT64_MAX;  // (under focus.lock)
+        if (lastDuplicateRebuild != UINT64_MAX && frameNow - lastDuplicateRebuild < kDuplicateRebuildFrames) {
+            static int epoch = 0, count = 0;
+            if (miss_allowed(epoch, count, 3))
+                logf(
+                    "replay focus: twin of %s made while an older one of that name (game %p) is still alive: not "
+                    "rebuilt again within 300 frames of the last; the newest twin is used",
+                    newName.c_str(), static_cast<void*>(older));
+            break;
+        }
+        lastDuplicateRebuild = frameNow;
+        logf(
+            "replay focus: twin of %s made while an older one of that name (game %p) is still alive: rebuilt (the game "
+            "made its targets again before releasing the old ones)",
+            newName.c_str(), static_cast<void*>(older));
+        twinsRemade.fetch_add(focus.twins.size());
+        focus_rebuild("the game made a target again before releasing the old one");
+        changed = true;
+        if (!slots_writable()) return false;
+        break;
     }
     for (const SIZE_T h : s.targets) {
         const ViewInfo& v = focus.views[h];

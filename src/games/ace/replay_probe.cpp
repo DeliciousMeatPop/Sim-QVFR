@@ -32,6 +32,7 @@
 #include "../game_notice.h"
 #include "replay_internal.h"
 #include "replay_shaders.h"
+#include "fingerprint.h"
 #include "fingerprint_gate.h"
 #include "replay_mirror.h"
 
@@ -42,6 +43,8 @@ extern "C" size_t simqvfr_slot_CreatePipelineState(void);
 extern "C" size_t simqvfr_slot_CreatePipelineLibrary(void);
 extern "C" size_t simqvfr_slot_LoadGraphicsPipeline(void);
 extern "C" size_t simqvfr_slot_LoadPipeline(void);
+extern "C" size_t simqvfr_slot_CreateComputePipelineState(void);
+extern "C" size_t simqvfr_slot_LoadComputePipeline(void);
 extern "C" size_t simqvfr_slot_DrawInstanced(void);
 extern "C" size_t simqvfr_slot_DrawIndexedInstanced(void);
 extern "C" size_t simqvfr_slot_ExecuteIndirect(void);
@@ -182,6 +185,12 @@ using LibStreamFn = HRESULT(STDMETHODCALLTYPE*)(ID3D12PipelineLibrary1*, LPCWSTR
                                                REFIID, void**);
 LibGfxFn libGfxOriginal;
 LibStreamFn libStreamOriginal;
+using ComputePsoFn = HRESULT(STDMETHODCALLTYPE*)(ID3D12Device*, const D3D12_COMPUTE_PIPELINE_STATE_DESC*, REFIID,
+                                                 void**);
+using LibComputeFn = HRESULT(STDMETHODCALLTYPE*)(ID3D12PipelineLibrary*, LPCWSTR,
+                                                 const D3D12_COMPUTE_PIPELINE_STATE_DESC*, REFIID, void**);
+ComputePsoFn computePsoOriginal;
+LibComputeFn libComputeOriginal;
 CopySimpleFn copySimpleOriginal;
 }  // namespace
 namespace replay_detail {  // declared in replay_internal.h
@@ -821,41 +830,42 @@ int pso_kind(ID3D12PipelineState* pso) {
     wchar_t name[64] = {};
     UINT size = sizeof(name) - sizeof(wchar_t);
     int kind = 0;
-    if (SUCCEEDED(pso->GetPrivateData(WKPDID_D3DDebugObjectNameW, &size, name)))
-        kind = std::wcscmp(name, L"tileFrustums") == 0                  ? 1
-               : std::wcscmp(name, L"tiledCulling") == 0                ? 2
-               : std::wcscmp(name, L"volumetricFogLightInjection") == 0 ? 3
-               : std::wcscmp(name, L"volumetricFogScatter") == 0        ? 4
-               : std::wcscmp(name, L"normalReconstructionViewSpace") == 0 ? 5
-               : std::wcscmp(name, L"deferredShadows") == 0             ? 6
-               : std::wcscmp(name, L"oitComposite") == 0                ? 7
-               : std::wcscmp(name, L"atmosphericScatteringUpscaling") == 0 ? 8
-               : std::wcscmp(name, L"tonemap") == 0                     ? 9
-               : std::wcscmp(name, L"fxaa") == 0                        ? 10
-               : std::wcscmp(name, L"gaussianBlur3x3Float4") == 0       ? 11
-               : std::wcscmp(name, L"VelocityAndDepthPacking") == 0     ? 12
-               : std::wcscmp(name, L"contrastAdaptiveSharpen") == 0     ? 13
-               : std::wcscmp(name, L"resolveDepthCompute") == 0         ? 14
-               : std::wcscmp(name, L"resolveDepthVelocityCompute") == 0 ? 15
-               : std::wcsncmp(name, L"vrAntialiasing", 14) == 0         ? 16
-               : std::wcscmp(name, L"atmosphericScattering") == 0       ? 17
-               : std::wcscmp(name, L"histogram") == 0                   ? 18
-               : std::wcscmp(name, L"histogramAverage") == 0            ? 19
-               : std::wcscmp(name, L"gaussianBlur3x3Float3") == 0       ? 20
-               : std::wcscmp(name, L"veilLumaDownsample") == 0          ? 21
-               : std::wcscmp(name, L"veilDownsample") == 0              ? 22
-               : std::wcscmp(name, L"veilUpsample") == 0                ? 23
-               : std::wcscmp(name, L"hiZGeneration") == 0               ? 24
-               : std::wcscmp(name, L"InstanceVisibilityInstanceCull") == 0 ? 25
-               : std::wcscmp(name, L"InstanceVisibilityInstanceCullForDirectionalShadowDepth") == 0 ? 26
-               : std::wcscmp(name, L"InstanceVisibilityFinalizeDrawCommands") == 0 ? 27
-                                                                         : 0;
+    if (SUCCEEDED(pso->GetPrivateData(WKPDID_D3DDebugObjectNameW, &size, name))) kind = ace_fp::pass_kind_of_name(name);
     if (name[0] && shader_capture_on())  // (replay_shader_capture: the pipeline's name beside its shaders)
-        logd("replay shaders: pso %p named %ls (kind %d)", static_cast<void*>(pso), name, kind);
+        logd("replay shaders: pso %p named %ls (%s)", static_cast<void*>(pso), name, ace_fp::pass_label(kind).c_str());
     AcquireSRWLockExclusive(&focus.psoLock);
     focus.psoKinds[pso] = kind;
     ReleaseSRWLockExclusive(&focus.psoLock);
     return kind;
+}
+
+// pass_layout for the stream's pass. Its kind is a label cached by the pipeline's address: on a mismatch the name is
+// read again, and a stale label is replaced (in psoKinds and the stream) instead of failing.
+struct LabelCheck {
+    ID3D12PipelineState* pso;
+    int labelled;
+};
+int name_kind_now(void* ctx) {
+    const auto* c = static_cast<const LabelCheck*>(ctx);
+    wchar_t name[64] = {};
+    UINT size = sizeof(name) - sizeof(wchar_t);
+    const bool named = c->pso && SUCCEEDED(c->pso->GetPrivateData(WKPDID_D3DDebugObjectNameW, &size, name));
+    if (focus.settings.barrierTrace)
+        logf("replay trace: pass_layout mismatch: pipeline %p named now '%ls', labelled %s", static_cast<void*>(c->pso),
+             named ? name : L"(none)", ace_fp::pass_label(c->labelled).c_str());
+    return named ? ace_fp::pass_kind_of_name(name) : 0;
+}
+bool pass_fits(Stream* s, ID3D12RootSignature* root) {
+    LabelCheck c{s->pso, s->psoKind};
+    int kind = s->psoKind;
+    const bool ok = ace_fingerprint_pass_labelled(kind, root, &name_kind_now, &c);
+    if (kind != c.labelled) {
+        AcquireSRWLockExclusive(&focus.psoLock);
+        focus.psoKinds[s->pso] = kind;
+        ReleaseSRWLockExclusive(&focus.psoLock);
+        s->psoKind = kind;
+    }
+    return ok;
 }
 
 }  // namespace
@@ -1757,14 +1767,43 @@ void count_pipeline() {
     if (n == 1 || n == 100 || n == 1000 || n == 5000)
         logd("replay focus: sky: %llu pipelines seen being made or loaded", static_cast<unsigned long long>(n));
 }
+// Under psoLock: the pass kind labelled at this address dropped (a pipeline was just made there); the old label, -1 none.
+int drop_kind_label(ID3D12PipelineState* pso) {
+    const auto it = focus.psoKinds.find(pso);
+    if (it == focus.psoKinds.end()) return -1;
+    const int was = it->second;
+    focus.psoKinds.erase(it);
+    return was;
+}
+void trace_label_dropped(ID3D12PipelineState* pso, int was, const char* made) {
+    constexpr int kTracedDrops = 32;
+    static std::atomic<int> said{0};
+    if (was > 0 && focus.settings.barrierTrace && said.fetch_add(1) < kTracedDrops)
+        logf("replay trace: pso label: %s dropped for %p: a %s pipeline was made at its address",
+             ace_fp::pass_label(was).c_str(), static_cast<void*>(pso), made);
+}
+// A compute pipeline just made: what an older pipeline at this address was is forgotten. A kept pass kind had the new
+// pipeline's dispatches checked against another pass's root signature layout (a false pass_layout failure).
+void note_compute_pso(ID3D12PipelineState* pso, const D3D12_SHADER_BYTECODE& cs) {
+    if (!pso) return;
+    shader_capture_note(pso, "cs", cs);  // (replay_shader_capture)
+    AcquireSRWLockExclusive(&focus.psoLock);
+    const int was = drop_kind_label(pso);
+    focus.skyPsos.erase(pso);
+    focus.tyrePsos.erase(pso);
+    focus.vsSeen.erase(pso);
+    ReleaseSRWLockExclusive(&focus.psoLock);
+    trace_label_dropped(pso, was, "compute");
+}
 void note_sky_pso(ID3D12PipelineState* pso, const D3D12_SHADER_BYTECODE& ps) {
     if (!pso)
         return;
     shader_capture_note(pso, "ps", ps);  // (replay_shader_capture)
     AcquireSRWLockExclusive(&focus.psoLock);  // a pipeline just made: what an older one at this address was is forgotten
     focus.skyPsos.erase(pso);
-    focus.psoKinds.erase(pso);
+    const int was = drop_kind_label(pso);
     ReleaseSRWLockExclusive(&focus.psoLock);
+    trace_label_dropped(pso, was, "graphics");
     if (!is_sky_shader(ps))
         return;
     AcquireSRWLockExclusive(&focus.psoLock);
@@ -1784,8 +1823,9 @@ void note_tyre_pso(ID3D12PipelineState* pso, const D3D12_SHADER_BYTECODE& vs) {
     AcquireSRWLockExclusive(&focus.psoLock);  // a pipeline just made: an older one's record at this address goes
     focus.tyrePsos.erase(pso);
     focus.vsSeen.erase(pso);
-    focus.psoKinds.erase(pso);
+    const int was = drop_kind_label(pso);
     ReleaseSRWLockExclusive(&focus.psoLock);
+    trace_label_dropped(pso, was, "graphics");
     const uint8_t bits = static_cast<uint8_t>((shader_declares(vs, "BONEWEIGHTS") ? 1 : 0) | (shader_declares(vs, "MATERIALID") ? 2 : 0) |
                                               (shader_declares(vs, "SV_Position") ? 4 : 0) |
                                               (shader_declares(vs, "SV_InstanceID") ? 8 : 0) |
@@ -1844,6 +1884,20 @@ HRESULT STDMETHODCALLTYPE streamPsoHook(ID3D12Device2* d, const D3D12_PIPELINE_S
     const HRESULT hr = streamPsoOriginal(d, desc, riid, out);
     if (SUCCEEDED(hr) && out && *out && riid == __uuidof(ID3D12PipelineState))
         note_stream_pso(desc, *out);
+    return hr;
+}
+HRESULT STDMETHODCALLTYPE computePsoHook(ID3D12Device* d, const D3D12_COMPUTE_PIPELINE_STATE_DESC* desc, REFIID riid,
+                                         void** out) {
+    const HRESULT hr = computePsoOriginal(d, desc, riid, out);
+    if (SUCCEEDED(hr) && out && *out && riid == __uuidof(ID3D12PipelineState))
+        note_compute_pso(static_cast<ID3D12PipelineState*>(*out), desc ? desc->CS : D3D12_SHADER_BYTECODE{});
+    return hr;
+}
+HRESULT STDMETHODCALLTYPE libComputeHook(ID3D12PipelineLibrary* lib, LPCWSTR name,
+                                         const D3D12_COMPUTE_PIPELINE_STATE_DESC* desc, REFIID riid, void** out) {
+    const HRESULT hr = libComputeOriginal(lib, name, desc, riid, out);
+    if (SUCCEEDED(hr) && out && *out && riid == __uuidof(ID3D12PipelineState))
+        note_compute_pso(static_cast<ID3D12PipelineState*>(*out), desc ? desc->CS : D3D12_SHADER_BYTECODE{});
     return hr;
 }
 // ACE loads its pipelines from its PSO cache (a pipeline library): the same check there.
@@ -1936,7 +1990,9 @@ void note_stream_pso(const D3D12_PIPELINE_STATE_STREAM_DESC* desc, void* pso) {
     if (!stream_shaders(desc, vs, ps, &cs))
         return;
     auto* const state = static_cast<ID3D12PipelineState*>(pso);
-    if (cs.pShaderBytecode)  // (replay_shader_capture)
+    if (cs.pShaderBytecode && !vs.pShaderBytecode && !ps.pShaderBytecode)
+        note_compute_pso(state, cs);
+    else if (cs.pShaderBytecode)  // (replay_shader_capture)
         shader_capture_note(state, "cs", cs);
     if (vs.pShaderBytecode)
         note_tyre_pso(state, vs);
@@ -2518,7 +2574,7 @@ void STDMETHODCALLTYPE dispatchHook(List* l, UINT x, UINT y, UINT z) {
     if (focus.settings.opCensus)
         if (Stream* s = stream_of(l)) ++s->opCount[kCnDispatch];
     // A pass the replays know by name: its root signature checked (pass_layout) before anything is captured or patched.
-    if (Stream* s = stream_of(l); s && s->psoKind && !ace_fingerprint_pass(s->psoKind, s->computeRoot)) {
+    if (Stream* s = stream_of(l); s && s->psoKind && !pass_fits(s, s->computeRoot)) {
         dispatchOriginal(l, x, y, z);
         return;
     }
@@ -2627,9 +2683,9 @@ void STDMETHODCALLTYPE dispatchHook(List* l, UINT x, UINT y, UINT z) {
         if (!bound) {
             static std::atomic<int> missed{0};
             if (missed.fetch_add(1) < 8)
-                logf("replay eye: a dispatch of pipeline kind %d with no root %u constants bound under its root signature: "
-                     "left alone",
-                     s->psoKind, rootIndex);
+                logf(
+                    "replay eye: a dispatch of %s with no root %u constants bound under its root signature: left alone",
+                    ace_fp::pass_label(s->psoKind).c_str(), rootIndex);
         }
         if (const D3D12_GPU_VIRTUAL_ADDRESS va = bound ? s->computeCbvs[rootIndex] : 0) {
             const EyeNow now = eye_now(s->eyeState);
@@ -2999,7 +3055,7 @@ void STDMETHODCALLTYPE drawHook(List* l, UINT a, UINT b, UINT c, UINT d) {
         census_draw(s, 0, a, b, false);
         note_sky_draw(s);
         // A pass the replays know by name: its root signature checked (pass_layout) before it is captured.
-        const bool fits = !s->psoKind || ace_fingerprint_pass(s->psoKind, s->gfxRoot);
+        const bool fits = !s->psoKind || pass_fits(s, s->gfxRoot);
         if (fits && (s->psoKind == 9 || s->psoKind == 10)) {  // P1: tonemap, fxaa
             Stream::PostDraw& pd = s->psoKind == 9 ? s->tonemapDraw : s->fxaaDraw;
             pd = {s->pso, s->gfxRoot, {}, s->gfxCbvs[6], {}, s->lastRtv};
@@ -3321,7 +3377,7 @@ void replay_probe_early_swap_chain() {
 namespace {
 }
 
-void replay_probe_early_sky() {
+void replay_probe_early_sky(bool skyCbvs) {
     if (skyHooksEarly)
         return;
     // The loaded one, else only System32's (never a d3d12.dll planted beside the game or on the search path).
@@ -3336,14 +3392,18 @@ void replay_probe_early_sky() {
         return;
     }
     void** deviceTable = *reinterpret_cast<void***>(d.Get());
-    bool ok = vtable_hook(deviceTable, simqvfr_slot_CreateConstantBufferView(), &cbvViewHook, &cbvViewOriginal) &&
+    // (the sky and tyres keep every CBV's desc; tiles alone only check the game's CBVs against our slots)
+    bool ok = vtable_hook(deviceTable, simqvfr_slot_CreateConstantBufferView(), skyCbvs ? &cbvViewHook : &cbvCheckHook,
+                          &cbvViewOriginal) &&
               vtable_hook(deviceTable, simqvfr_slot_CreateGraphicsPipelineState(), &gfxPsoHook, &gfxPsoOriginal) &&
-              vtable_hook(deviceTable, simqvfr_slot_CreatePipelineState(), &streamPsoHook, &streamPsoOriginal);
+              vtable_hook(deviceTable, simqvfr_slot_CreatePipelineState(), &streamPsoHook, &streamPsoOriginal) &&
+              vtable_hook(deviceTable, simqvfr_slot_CreateComputePipelineState(), &computePsoHook, &computePsoOriginal);
     ComPtr<ID3D12PipelineLibrary1> lib;
     if (ok && SUCCEEDED(d->CreatePipelineLibrary(nullptr, 0, IID_PPV_ARGS(&lib)))) {
         void** libTable = *reinterpret_cast<void***>(lib.Get());
         ok = vtable_hook(libTable, simqvfr_slot_LoadGraphicsPipeline(), &libGfxHook, &libGfxOriginal) &&
-             vtable_hook(libTable, simqvfr_slot_LoadPipeline(), &libStreamHook, &libStreamOriginal);
+             vtable_hook(libTable, simqvfr_slot_LoadPipeline(), &libStreamHook, &libStreamOriginal) &&
+             vtable_hook(libTable, simqvfr_slot_LoadComputePipeline(), &libComputeHook, &libComputeOriginal);
     }
     skyHooksEarly = ok;
     logf("replay focus: sky: early hooks (pipeline creation and cache loads, constant-buffer views) %s",
@@ -3438,6 +3498,10 @@ bool replay_probe_start(ID3D12Device* d, int mode, ID3D12CommandQueue* queue, co
         if (recordTiming.on)
             logf("replay record: the focus replays' recording timed by phase (replay_record_timing=1; \"replay record:\" "
                  "lines every 900 frames)");
+        if (ok && settings.barrierTrace)
+            log_line(
+                "replay trace: on (ace_replay_barrier_trace=1): the shadow and tiles steps' depth barriers, our MSAA "
+                "depth resolve made again, pipeline labels dropped or found stale (\"replay trace:\" lines)");
         if (ok && settings.gpuSteps) {  // GPU time by step: the timestamps' heap, their readback, the resolve's list
             const D3D12_QUERY_HEAP_DESC qh{D3D12_QUERY_HEAP_TYPE_TIMESTAMP, kStepQueries, 0};
             const D3D12_HEAP_PROPERTIES rh{D3D12_HEAP_TYPE_READBACK};
@@ -3472,26 +3536,31 @@ bool replay_probe_start(ID3D12Device* d, int mode, ID3D12CommandQueue* queue, co
             srvViewOriginal = reinterpret_cast<SrvFn>(deviceTable[simqvfr_slot_CreateShaderResourceView()]);
             uavViewOriginal = reinterpret_cast<UavFn>(deviceTable[simqvfr_slot_CreateUnorderedAccessView()]);
         }
-        if (ok && ((settings.sky && settings.tiles) || settings.tyres) && !skyHooksEarly)
-            ok = vtable_hook(deviceTable, simqvfr_slot_CreateConstantBufferView(), &cbvViewHook, &cbvViewOriginal) &&
+        // Pipeline creation hooks whenever tiles or tyres are on: the tiles' pass kind labels are dropped there when the
+        // game makes a pipeline at a freed one's address.
+        const bool skyCbvs = (settings.sky && settings.tiles) || settings.tyres;
+        const bool psoHooks = settings.tiles || settings.tyres;
+        if (ok && psoHooks && !skyHooksEarly)
+            ok = vtable_hook(deviceTable, simqvfr_slot_CreateConstantBufferView(),
+                             skyCbvs ? &cbvViewHook : &cbvCheckHook, &cbvViewOriginal) &&
                  vtable_hook(deviceTable, simqvfr_slot_CreateGraphicsPipelineState(), &gfxPsoHook, &gfxPsoOriginal) &&
-                 vtable_hook(deviceTable, simqvfr_slot_CreatePipelineState(), &streamPsoHook, &streamPsoOriginal);
-        if (ok && ((settings.sky && settings.tiles) || settings.tyres) && !skyHooksEarly) {
+                 vtable_hook(deviceTable, simqvfr_slot_CreatePipelineState(), &streamPsoHook, &streamPsoOriginal) &&
+                 vtable_hook(deviceTable, simqvfr_slot_CreateComputePipelineState(), &computePsoHook,
+                             &computePsoOriginal);
+        if (ok && psoHooks && !skyHooksEarly) {
             ComPtr<ID3D12Device1> d1;
             ComPtr<ID3D12PipelineLibrary1> lib;
             if (SUCCEEDED(d->QueryInterface(IID_PPV_ARGS(&d1))) &&
                 SUCCEEDED(d1->CreatePipelineLibrary(nullptr, 0, IID_PPV_ARGS(&lib)))) {
                 void** libTable = *reinterpret_cast<void***>(lib.Get());
                 if (!vtable_hook(libTable, simqvfr_slot_LoadGraphicsPipeline(), &libGfxHook, &libGfxOriginal) ||
-                    !vtable_hook(libTable, simqvfr_slot_LoadPipeline(), &libStreamHook, &libStreamOriginal))
+                    !vtable_hook(libTable, simqvfr_slot_LoadPipeline(), &libStreamHook, &libStreamOriginal) ||
+                    !vtable_hook(libTable, simqvfr_slot_LoadComputePipeline(), &libComputeHook, &libComputeOriginal))
                     log_line("replay focus: sky: could not hook the pipeline library");
             } else {
                 log_line("replay focus: sky: no pipeline library on this device (pipelines from a cache not seen)");
             }
-        }
-        else if (ok && !skyHooksEarly && settings.tiles)  // our slots: the game's CBVs checked against them
-            ok = vtable_hook(deviceTable, simqvfr_slot_CreateConstantBufferView(), &cbvCheckHook, &cbvViewOriginal);
-        else if (ok && !skyHooksEarly)
+        } else if (ok && !skyHooksEarly)
             cbvViewOriginal = reinterpret_cast<CbvFn>(deviceTable[simqvfr_slot_CreateConstantBufferView()]);
         focus.sampleFrame = settings.saveCount ? settings.saveFirst : UINT64_MAX;
         if (ok && settings.opCensus)

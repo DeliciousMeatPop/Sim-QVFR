@@ -33,6 +33,7 @@
 #include <cstring>
 #include <cwchar>
 #include <cwctype>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -67,7 +68,20 @@ inline int parse_forced(const wchar_t* text) {
 
 // Bump when the expectations below change: a failure remembered for an exe (fingerprint.cpp) holds only for the
 // revision that found it.
-inline constexpr int kRevision = 4;  // 4: pass_constants (ACE 0.10 moved renderPassData's rows). 3: ACE 0.10 single_pass_stereo as a VR video setting (stereo_flag). 2: root 5 is not the scene's (a table there; deferredShadows' root 5 is pass_layout's)
+// 5: a pass_layout failure from a pipeline made again at a freed one's address (revision 4 remembered such false ones).
+// 4: pass_constants (ACE 0.10 moved renderPassData's rows). 3: ACE 0.10 single_pass_stereo as a VR video setting
+// (stereo_flag). 2: root 5 is not the scene's (a table there; deferredShadows' root 5 is pass_layout's).
+inline constexpr int kRevision = 5;
+
+// A failure remembered for an exe (ace-fingerprints.ini, "<revision> <fingerprint name>"): true and its name in `which`
+// when it was found by this revision; a line of an older revision is ignored (its expectations may have been wrong).
+inline bool remembered_this_revision(const wchar_t* line, wchar_t (&which)[64]) {
+    which[0] = 0;
+    int revision = 0;
+    return line && line[0] &&
+           swscanf_s(line, L"%d %63ls", &revision, which, static_cast<unsigned>(std::size(which))) == 2 &&
+           revision == kRevision;
+}
 
 // ---- Root signature layouts -----------------------------------------------------------------------------------------
 
@@ -235,6 +249,62 @@ inline std::vector<Expect> pass_expectations(int kind) {
     case 27: return tables({}, 0, 3);                                            // InstanceVisibilityFinalizeDrawCommands
     default: return {};
     }
+}
+
+// The pass kinds (replay_probe.cpp pso_kind) by pipeline debug name: the one list of them.
+struct PassName {
+    const wchar_t* name;
+    int kind;
+};
+inline constexpr PassName kPassNames[] = {{L"tileFrustums", 1},
+                                          {L"tiledCulling", 2},
+                                          {L"volumetricFogLightInjection", 3},
+                                          {L"volumetricFogScatter", 4},
+                                          {L"normalReconstructionViewSpace", 5},
+                                          {L"deferredShadows", 6},
+                                          {L"oitComposite", 7},
+                                          {L"atmosphericScatteringUpscaling", 8},
+                                          {L"tonemap", 9},
+                                          {L"fxaa", 10},
+                                          {L"gaussianBlur3x3Float4", 11},
+                                          {L"VelocityAndDepthPacking", 12},
+                                          {L"contrastAdaptiveSharpen", 13},
+                                          {L"resolveDepthCompute", 14},
+                                          {L"resolveDepthVelocityCompute", 15},
+                                          {L"vrAntialiasing", 16},  // (and its variants by MSAA level, by prefix)
+                                          {L"atmosphericScattering", 17},
+                                          {L"histogram", 18},
+                                          {L"histogramAverage", 19},
+                                          {L"gaussianBlur3x3Float3", 20},
+                                          {L"veilLumaDownsample", 21},
+                                          {L"veilDownsample", 22},
+                                          {L"veilUpsample", 23},
+                                          {L"hiZGeneration", 24},
+                                          {L"InstanceVisibilityInstanceCull", 25},
+                                          {L"InstanceVisibilityInstanceCullForDirectionalShadowDepth", 26},
+                                          {L"InstanceVisibilityFinalizeDrawCommands", 27}};
+
+// The pass kind of a pipeline by its debug name; 0 for none of them.
+inline int pass_kind_of_name(const wchar_t* name) {
+    if (!name || !name[0]) return 0;
+    for (const auto& n : kPassNames)
+        if (std::wcscmp(name, n.name) == 0) return n.kind;
+    return std::wcsncmp(name, L"vrAntialiasing", 14) == 0 ? 16 : 0;
+}
+
+// A pass kind's pipeline name, for log lines: "none" for 0, "unknown" for a kind not in the list.
+inline const wchar_t* pass_name_of_kind(int kind) {
+    if (kind == 0) return L"none";
+    for (const auto& n : kPassNames)
+        if (n.kind == kind) return n.name;
+    return L"unknown";
+}
+
+// "pass kind 5 (normalReconstructionViewSpace)": a kind as log lines name it (the names are ASCII).
+inline std::string pass_label(int kind) {
+    std::string s = "pass kind " + std::to_string(kind) + " (";
+    for (const wchar_t* c = pass_name_of_kind(kind); *c; ++c) s.push_back(static_cast<char>(*c));
+    return s + ")";
 }
 
 // "" when pass `kind`'s root signature `l` takes what the replays bind on it, else what differs.

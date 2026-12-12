@@ -321,6 +321,7 @@ struct Twin {
     std::string name;
     UINT eyeW = 0, eyeH = 0, focusW = 0, focusH = 0;
     int focusSlot = -1, eyeSlot = -1;  // view slots in our heaps
+    uint64_t made = 0;  // the order twins were made in (the newest of two of one name is the game's current target)
 };
 
 struct Focus {
@@ -937,6 +938,7 @@ ID3D12DescriptorHeap* list_heap();
 D3D12_GPU_DESCRIPTOR_HANDLE listed(D3D12_GPU_DESCRIPTOR_HANDLE aceTable);
 void structured_views(ID3D12Resource* r, UINT elements, UINT stride, UINT uavSlot, UINT srvSlot);
 const Twin* scene_depth_twin();
+// Under focus.lock: where `r` rests between our steps (take it while `r` is still the resource the step uses).
 D3D12_RESOURCE_STATES rest_of(ID3D12Resource* r, D3D12_RESOURCE_STATES otherwise);
 void focus_tiles_record(List* gameList, const Stream& s);
 std::vector<SkyPatch> focus_sky_prepare(const Stream& s);

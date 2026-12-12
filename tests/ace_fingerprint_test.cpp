@@ -12,6 +12,7 @@
 
 #include "games/ace/fingerprint.h"
 #include "games/ace/fingerprint_gate.h"
+#include "games/ace/replay_rest.h"
 #include "games/ace/vr_settings.h"
 #include "test_util.h"
 
@@ -261,6 +262,110 @@ int SIM_QVFR_TEST_MAIN() {
         ace_fingerprints_reset_for_tests(false, ace_fp::kStereoFlag);
         created(fake_root(3), scene());
         check(ace_fingerprints_closed() && !ace_fingerprints_open(), "run: a failed stereo_flag keeps it closed");
+    }
+
+    // ---- pass_layout after the game made its pipelines again (a display settings change reloads its PSO cache)
+    {
+        RootDesc normals;  // normalReconstructionViewSpace's (pass kind 5): two tables and a CBV
+        normals.srv_table(0).srv_table(1).cbv(0);
+
+        // A first failure of a kind is about the build: remembered for an unverified exe.
+        ace_fingerprints_reset_for_tests(false);
+        created(fake_root(3), scene());
+        created(fake_root(10), tiled_culling());
+        check(!ace_fingerprint_pass(5, fake_root(10)) && ace_fingerprints_closed() &&
+                  ace_fingerprints_last_failure_remembered_for_tests(),
+              "relaunch: a kind's first check failing is remembered for the exe");
+
+        // A kind that passed, then fails on another root signature: off for this launch, not remembered.
+        ace_fingerprints_reset_for_tests(false);
+        created(fake_root(3), scene());
+        created(fake_root(11), normals);
+        created(fake_root(10), tiled_culling());
+        check(ace_fingerprint_pass(5, fake_root(11)), "relaunch: kind 5 passes on its own root signature");
+        check(!ace_fingerprint_pass(5, fake_root(10)) && ace_fingerprints_closed() &&
+                  !ace_fingerprints_last_failure_remembered_for_tests(),
+              "relaunch: kind 5 failing after it passed: the API path off for this launch, nothing remembered");
+
+        // A stale label (a compute pipeline made at a freed kind-5 pipeline's address, its name tiledCulling's): the
+        // name read again, the kind replaced, no failure.
+        ace_fingerprints_reset_for_tests(false);
+        created(fake_root(3), scene());
+        created(fake_root(11), normals);
+        created(fake_root(10), tiled_culling());
+        check(ace_fingerprint_pass(5, fake_root(11)), "stale label: kind 5 passes first");
+        const auto named_as = [](void* ctx) {
+            int* n = static_cast<int*>(ctx);
+            ++n[0];
+            return n[1];
+        };
+        int ctx[2] = {0, 2};
+        int kind = 5;
+        check(ace_fingerprint_pass_labelled(kind, fake_root(10), named_as, ctx) && kind == 2 && ctx[0] == 1 &&
+                  ace_fingerprints_open(),
+              "stale label: the pipeline now named tiledCulling: checked as kind 2, which fits; the gate stays open");
+        ctx[1] = 0;
+        kind = 5;
+        created(fake_root(12), RootDesc().constants(4));
+        check(ace_fingerprint_pass_labelled(kind, fake_root(12), named_as, ctx) && kind == 0 && ace_fingerprints_open(),
+              "stale label: a pipeline the replays don't know by name: no kind, nothing checked");
+        kind = 2;
+        check(ace_fingerprint_pass_labelled(kind, fake_root(10), named_as, ctx) && ctx[0] == 2,
+              "stale label: a fitting pass never reads the name again");
+        ctx[1] = 5;
+        kind = 5;
+        check(!ace_fingerprint_pass_labelled(kind, fake_root(12), named_as, ctx) && kind == 5 &&
+                  ace_fingerprints_closed() && !ace_fingerprints_last_failure_remembered_for_tests(),
+              "stale label: the name still kind 5's: a real mismatch (off), not remembered (kind 5 passed earlier)");
+
+        check(ace_fp::pass_kind_of_name(L"normalReconstructionViewSpace") == 5 &&
+                  ace_fp::pass_kind_of_name(L"tiledCulling") == 2 &&
+                  ace_fp::pass_kind_of_name(L"vrAntialiasing4x") == 16 &&
+                  ace_fp::pass_kind_of_name(L"histogramAverage") == 19 &&
+                  ace_fp::pass_kind_of_name(L"histogram") == 18 &&
+                  ace_fp::pass_kind_of_name(L"InstanceVisibilityFinalizeDrawCommands") == 27 &&
+                  ace_fp::pass_kind_of_name(L"tiledCullingX") == 0 && ace_fp::pass_kind_of_name(L"") == 0 &&
+                  ace_fp::pass_kind_of_name(nullptr) == 0,
+              "names: pass kinds by pipeline name (exact; vrAntialiasing by prefix)");
+
+        bool roundTrip = true;
+        for (const auto& n : ace_fp::kPassNames)
+            roundTrip = roundTrip && ace_fp::pass_kind_of_name(ace_fp::pass_name_of_kind(n.kind)) == n.kind;
+        check(roundTrip && std::wstring(ace_fp::pass_name_of_kind(0)) == L"none" &&
+                  std::wstring(ace_fp::pass_name_of_kind(99)) == L"unknown" &&
+                  ace_fp::pass_label(5) == "pass kind 5 (normalReconstructionViewSpace)",
+              "names: every kind's name from the one table maps back to its kind; log labels carry the name");
+    }
+
+    // ---- A failure remembered for the exe (ace-fingerprints.ini) holds only for the revision that found it
+    {
+        wchar_t which[64];
+        const std::wstring now = std::to_wstring(ace_fp::kRevision) + L" pass_layout";
+        check(ace_fp::kRevision >= 5, "remembered: revision 5 or later (4 remembered false pass_layout failures)");
+        check(ace_fp::remembered_this_revision(now.c_str(), which) && std::wstring(which) == L"pass_layout",
+              "remembered: a line of this revision is honoured");
+        check(!ace_fp::remembered_this_revision(L"4 pass_layout", which) &&
+                  !ace_fp::remembered_this_revision(L"3 scene_root_signature", which),
+              "remembered: a line of an older revision (4's false pass_layout failure) is ignored");
+        check(!ace_fp::remembered_this_revision(L"", which) && !ace_fp::remembered_this_revision(nullptr, which) &&
+                  !ace_fp::remembered_this_revision(L"garbage", which),
+              "remembered: an empty or broken line is ignored");
+    }
+
+    // ---- Where our replays leave a texture (replay_rest.h): never a state its flags don't allow
+    {
+        using replay_detail::rest_by_flags;
+        const D3D12_RESOURCE_STATES read =
+            D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+        check(rest_by_flags(D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_DEPTH_WRITE) == read &&
+                  rest_by_flags(D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_RENDER_TARGET) == read,
+              "rest: our R32_FLOAT resolve (UAV only) rests as a shader resource, never DEPTH_WRITE / RENDER_TARGET");
+        check(rest_by_flags(D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL, D3D12_RESOURCE_STATE_DEPTH_WRITE) ==
+                      D3D12_RESOURCE_STATE_DEPTH_WRITE &&
+                  rest_by_flags(D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, D3D12_RESOURCE_STATE_RENDER_TARGET) ==
+                      D3D12_RESOURCE_STATE_RENDER_TARGET &&
+                  rest_by_flags(D3D12_RESOURCE_FLAG_NONE, read) == read,
+              "rest: depth and colour twins rest as their kind; a shader-resource rest is kept");
     }
 
     // ---- A verified build: a wrong expectation is logged, the path runs as tested; forced failures still fail
