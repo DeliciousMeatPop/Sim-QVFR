@@ -8,9 +8,10 @@
 
 namespace ace {
 
-// 0.9 (2026-11), 0.10 (the API path's headset runs, parity1/2)
+// 0.9 (2026-11), 0.10 (the API path's headset runs, parity1/2), 0.10's later build (2026-12-12 headset runs)
 inline constexpr const char* kBuilds[] = {"ab11fc2a35ef9c2c61c6e0bcbdeb755b0d7787d101c3fdebfee12df3eadedbcb",
-                                          "182ac4960e9fddda4cd1bc4b1231583c276436e4f5f40957e365cfdafa19f4e4"};
+                                          "182ac4960e9fddda4cd1bc4b1231583c276436e4f5f40957e365cfdafa19f4e4",
+                                          "3f92e5da45c940868adde809c1aed837bbf3f8dabf923ce87cddc6d0b84199d3"};
 
 inline constexpr simqvfr::games::GameInfo kGame = {
     "ace", L"Assetto Corsa EVO", L"ACE", L"AssettoCorsaEVO.exe", L"Assetto Corsa EVO", L"", L"3058630", L"-vr",
