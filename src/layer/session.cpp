@@ -12,6 +12,7 @@
 #include <dxgi1_4.h>
 
 #include "engine/texture_widen.h"
+#include "games/qvfr_off.h"
 #include "log.h"
 #include "probe/cpu_load.h"
 #include "probe/cpu_placement.h"
@@ -112,6 +113,13 @@ static std::string runtime_name(XrInstance instance) {
     return known ? properties.runtimeName : "";
 }
 
+void qvfr_refused_at_start() {
+    experiment.views4 = false;  // no doubled eye width or rect rewrite without the engine side
+    experiment.qvfrOffAtStart = true;
+    if (!games::qvfr_off_reported())  // (the game's start said why itself)
+        games::qvfr_off(games::QvfrOffReason::GameBuild, "the game's QVFR start refused this build");
+}
+
 XrResult XRAPI_CALL layerEnumerateViewConfigurationViews(XrInstance instance, XrSystemId system,
                                                          XrViewConfigurationType type, uint32_t capacity,
                                                          uint32_t* countOutput, XrViewConfigurationView* views) {
@@ -149,13 +157,26 @@ XrResult XRAPI_CALL layerEnumerateViewConfigurationViews(XrInstance instance, Xr
     // Focus views in the adapter's own images (qvfr_focus_own_targets, ACC's API path): the game draws the periphery alone.
     const bool ownFocus = separate && game->qvfr_focus_own_targets();
     const double offerScale = ownFocus ? game->qvfr_offer_scale(layout) : 1.0;
-    const double widthScale = experiment.views4 ? (ownFocus ? layout.outer_width() * offerScale : separate || oneSize ? viewWidth
-                                                   : columns ? layout.column_eye_width() : layout.eye_width())
-                                                : experiment.eyeScale * (experiment.replayCompose ? experiment.crop().kept_width() : 1.0);
-    const double heightScale = experiment.views4
-                                   ? (ownFocus ? layout.outer_height() * offerScale : separate ? viewHeight : oneSize ? 2 * viewHeight
-                                                            : columns ? layout.column_eye_height() : layout.eye_height())
-                                   : experiment.eyeScale * (experiment.replayCompose ? experiment.crop().kept_height() : 1.0);
+    // Sim-QVFR off for this launch (views4 asked for, the game's start refused it): the native eye, as without Sim-QVFR,
+    // never eye_scale's. A launch crop still narrows the views the game locates (views.cpp), so its share is kept: the
+    // pixels per degree stay native.
+    const bool offNative = !experiment.views4 && experiment.qvfrOffAtStart;
+    const FovCrop offCrop = offNative ? experiment.crop() : FovCrop{};
+    const double widthScale =
+        experiment.views4 ? (ownFocus              ? layout.outer_width() * offerScale
+                             : separate || oneSize ? viewWidth
+                             : columns             ? layout.column_eye_width()
+                                                   : layout.eye_width())
+        : offNative       ? offCrop.kept_width()
+                          : experiment.eyeScale * (experiment.replayCompose ? experiment.crop().kept_width() : 1.0);
+    const double heightScale =
+        experiment.views4 ? (ownFocus   ? layout.outer_height() * offerScale
+                             : separate ? viewHeight
+                             : oneSize  ? 2 * viewHeight
+                             : columns  ? layout.column_eye_height()
+                                        : layout.eye_height())
+        : offNative       ? offCrop.kept_height()
+                          : experiment.eyeScale * (experiment.replayCompose ? experiment.crop().kept_height() : 1.0);
     if (ownFocus && stereo && offerScale != 1.0)
         logf("views4: the game offered %.0f%% of the periphery's size: room in its targets beside its eyes, which it draws at "
              "the periphery's size in their corner", offerScale * 100);
@@ -173,7 +194,9 @@ XrResult XRAPI_CALL layerEnumerateViewConfigurationViews(XrInstance instance, Xr
              !layout.secondViewRoom ? ""
              : layout.secondViewBeside ? " (the outer view's shape: room for a focus view beside its eye)"
                                        : " (twice each way: room for a focus view beside its eye)");
-    const bool resized = XR_SUCCEEDED(r) && views && countOutput && (experiment.eyeScale != 1.0 || experiment.views4);
+    const bool resized =
+        XR_SUCCEEDED(r) && views && countOutput &&
+        (offNative ? widthScale != 1.0 || heightScale != 1.0 : experiment.eyeScale != 1.0 || experiment.views4);
     // wmr fixed output (decided at xrCreateSession, after this): the runtime's largest image rect taken per view, not
     // halved for ACE's double-wide swapchain (that cut the G2's eyes below recommended). Every other runtime as before.
     const bool perView = resized && stereo && experiment.wmrFixedOutputSetting != 0 &&
@@ -211,6 +234,12 @@ XrResult XRAPI_CALL layerEnumerateViewConfigurationViews(XrInstance instance, Xr
             views[i].recommendedImageRectWidth = std::clamp(wanted, 64u, maxW);
             views[i].recommendedImageRectHeight = std::clamp(wantedH, 64u, maxH);
         }
+    if (offNative && stereo)
+        logf(
+            "qvfr off: the game is offered the native eye size %ux%u (eye_scale %.0f%% not applied: Sim-QVFR is off "
+            "for this launch)%s",
+            views[0].recommendedImageRectWidth, views[0].recommendedImageRectHeight, experiment.eyeScale * 100,
+            offCrop.on() ? "; the FOV crop's share of it, the crop still narrowing the game's views" : "");
     if (stereo) {
         std::lock_guard guard(quad.mutex);
         quad.reportedW = views[0].recommendedImageRectWidth;

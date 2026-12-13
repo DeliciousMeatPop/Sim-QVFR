@@ -264,6 +264,9 @@ struct Experiment {
     // ACE's QVFR asked for, but one of its fingerprints failed at the start (games/ace/fingerprint_gate.h): mode=off, the
     // headset's notice says why.
     bool aceFingerprintOff = false;
+    // views4 asked for, but the game's QVFR start refused it (qvfr_refused_at_start): the game renders as without
+    // Sim-QVFR, so it is offered the native eye, not eye_scale's.
+    bool qvfrOffAtStart = false;
     // QVFR runs on the game's own path below the layer (ACE's API path, the SCS games' D3D11 corner; GameAdapter::own_qvfr)
     // with the layer at mode=off: the reports say QVFR, and the CPU settings apply.
     bool ownQvfr = false;

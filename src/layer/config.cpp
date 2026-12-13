@@ -298,6 +298,7 @@ void load_experiment() {
     }
     experiment.focusOnly = _wcsicmp(mode, L"focus_only") == 0;
     experiment.views4 = parse_render_mode(mode) == IniRenderMode::Qvfr;
+    experiment.qvfrOffAtStart = false;  // (each instance's start decides again)
     wcscpy_s(experiment.mode, mode);
     experiment.views4ShowCopies = GetPrivateProfileIntW(L"experiment", L"views4_show_copies", 0, ini.c_str()) != 0;
     experiment.views4Compose = experiment.views4 && !experiment.views4ShowCopies &&

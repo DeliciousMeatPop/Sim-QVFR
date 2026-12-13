@@ -1432,6 +1432,13 @@ target_include_directories(qvfr_off_test PRIVATE src)
 target_compile_definitions(qvfr_off_test PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_link_libraries(qvfr_off_test PRIVATE sim_qvfr_core)
 
+# Offline check of the eye size offered when Sim-QVFR is off for a launch: the native eye, not eye_scale's
+# (tests/qvfr_off_offer_test.cpp).
+sim_qvfr_test(qvfr_off_offer_test tests/qvfr_off_offer_test.cpp)
+target_include_directories(qvfr_off_offer_test PRIVATE src ${THIRD_PARTY}/openxr/include)
+target_compile_definitions(qvfr_off_offer_test PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+target_link_libraries(qvfr_off_offer_test PRIVATE sim_qvfr_layer)
+
 # Offline check of rFactor 2's compositor and HDR CAS shader on a WARP device.
 sim_qvfr_test(rf2_compositor_test tests/rf2_compositor_test.cpp)
 target_include_directories(rf2_compositor_test PRIVATE src ${THIRD_PARTY}/openxr/include)

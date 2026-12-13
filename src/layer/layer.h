@@ -371,6 +371,11 @@ void menu_shutdown();
 // The A/B table's pixel rows (quad/showcase.h) for the menu's values, as the menu's pixel counts have them.
 AbPixels ab_pixels(const MenuValues& values);
 
+// session.cpp
+// views4 asked for, the game's QVFR start refused it (xrCreateApiLayerInstance): views4 off and the game offered the
+// native eye at xrEnumerateViewConfigurationViews; reports "Sim-QVFR is off" when the game's start didn't.
+void qvfr_refused_at_start();
+
 // overlay.cpp
 // The menu's values from the latest live reload: the A/B table's pixel rows follow them.
 void ab_values_changed(const MenuValues& values);
