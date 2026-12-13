@@ -837,6 +837,7 @@ int pso_kind(ID3D12PipelineState* pso) {
     AcquireSRWLockExclusive(&focus.psoLock);
     focus.psoKinds[pso] = kind;
     ReleaseSRWLockExclusive(&focus.psoLock);
+    ace_fingerprint_pass_new_pipeline(kind);  // (a quarantined kind is checked again on a new pipeline)
     return kind;
 }
 

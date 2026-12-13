@@ -15,7 +15,9 @@
 //   pass_layout           each of ACE's passes the replays recognise by pipeline name (replay_probe.cpp pso_kind) and
 //                         bind on ACE's own root signature: the root parameters they set are of the kinds they set them
 //                         as (pass_expectations below, taken from the replay code's bindings). Checked at the pass's
-//                         first dispatch or draw, before anything of ours is bound on that root signature.
+//                         first dispatch or draw, before anything of ours is bound on that root signature. A mismatch
+//                         quarantines that pass kind (pass_optional below): an optional one is skipped, a must-have
+//                         one turns the API path off for the session.
 //   pass_constants        ACE's pass constants (renderPassData, root 1) in the row layout the replays use for this ACE
 //                         (0.9's or 0.10's, replay_const_dump.cpp): read back from the first stereo scene list, each
 //                         projection's w row (0,0,-1,0), singlePassStereoPS 1 and eyeHalfWidthPixels the viewport row's
@@ -28,6 +30,7 @@
 
 #include <d3d12.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -81,6 +84,80 @@ inline bool remembered_this_revision(const wchar_t* line, wchar_t (&which)[64]) 
     return line && line[0] &&
            swscanf_s(line, L"%d %63ls", &revision, which, static_cast<unsigned>(std::size(which))) == 2 &&
            revision == kRevision;
+}
+
+// ---- A failure remembered across launches ---------------------------------------------------------------------------
+// A build-level failure is honoured at the start only after the same failure in two launches in a row; one launch whose
+// fingerprints all pass, a kRevision change or kMemoryDays clear it (recon: ace/replay-self-repair-design).
+// ace-fingerprints.ini [failures] <exe sha>="<revision> <fingerprint> <count> <unix seconds> <pass kind>". Older cores
+// read only [failed] ("<revision> <fingerprint>", honoured after one failure): they never see these lines.
+
+inline constexpr long long kMemoryDays = 7;
+inline constexpr long long kSecondsPerDay = 86400;
+inline constexpr int kLaunchesInARow = 2;
+
+struct Memory {
+    int revision = 0;
+    wchar_t which[64] = {};  // the fingerprint's name
+    int count = 0;           // launches in a row with this failure (kLaunchesInARow: honoured)
+    long long at = 0;        // the last of them, seconds since 1970
+    int kind = 0;            // pass_layout: the pass kind; else 0
+};
+
+inline bool parse_memory(const wchar_t* line, Memory& m) {
+    m = Memory{};
+    if (!line || !line[0] ||
+        swscanf_s(line, L"%d %63ls %d %lld %d", &m.revision, m.which, static_cast<unsigned>(std::size(m.which)),
+                  &m.count, &m.at, &m.kind) != 5 ||
+        m.count < 1) {
+        m = Memory{};
+        return false;
+    }
+    return true;
+}
+
+inline std::wstring format_memory(const Memory& m) {
+    wchar_t text[160];
+    swprintf_s(text, L"%d %ls %d %lld %d", m.revision, m.which, m.count, m.at, m.kind);
+    return text;
+}
+
+// An old-format [failed] line of this revision: counted as one failure at `now`, never honoured on its own (an older
+// core remembered after one failure; nobody stays off because of it).
+inline bool memory_from_old_line(const wchar_t* line, long long now, Memory& m) {
+    wchar_t which[64];
+    m = Memory{};
+    if (!remembered_this_revision(line, which)) return false;
+    m.revision = kRevision;
+    wcscpy_s(m.which, which);
+    m.count = 1;
+    m.at = now;
+    return true;
+}
+
+enum class Recall : uint8_t { None, Counted, Honoured, Expired };
+
+// What a stored failure means at a launch's start: Counted (one launch: this one runs), Honoured (in a row: off),
+// Expired (older than kMemoryDays, or dated more than a day ahead: a clock set back must not keep it), None.
+inline Recall recall(const Memory& m, long long now) {
+    if (m.count < 1 || m.revision != kRevision || !m.which[0]) return Recall::None;
+    if (now - m.at > kMemoryDays * kSecondsPerDay || m.at - now > kSecondsPerDay) return Recall::Expired;
+    return m.count >= kLaunchesInARow ? Recall::Honoured : Recall::Counted;
+}
+
+// The stored failure after this launch failed with `name` (and pass `kind`): one more in a row when it is the same
+// failure as the stored one, else the first.
+inline Memory after_failure(const Memory& prior, const char* name, int kind, long long now) {
+    Memory m;
+    m.revision = kRevision;
+    for (size_t i = 0; name && name[i] && i + 1 < std::size(m.which); ++i) m.which[i] = static_cast<wchar_t>(name[i]);
+    m.kind = kind;
+    m.at = now;
+    const Recall r = recall(prior, now);
+    const bool same =
+        (r == Recall::Counted || r == Recall::Honoured) && std::wcscmp(prior.which, m.which) == 0 && prior.kind == kind;
+    m.count = same ? std::min(prior.count + 1, kLaunchesInARow) : 1;
+    return m;
 }
 
 // ---- Root signature layouts -----------------------------------------------------------------------------------------
@@ -307,6 +384,35 @@ inline std::string pass_label(int kind) {
     return s + ")";
 }
 
+// A pass whose pass_layout mismatches is quarantined for the session (recon: ace/replay-self-repair-design). Optional:
+// only that step is skipped (the pass left as ACE made it), the focus views stay. Every other kind is must-have: the
+// focus views go off for the session, as a failed fingerprint does (a missing step is a wrong focus image).
+//   25, 26, 27  instance visibility (focus culling, performance only): without this frame's culling the focus replays
+//               draw whole with ACE's eye buffers, as every frame before culling is ready (replay_focus.cpp).
+// Must-have, though some look cosmetic:
+//   10 fxaa             the focus post is replayed through it; its fxaa-less path is for menus, where the game's own
+//                       tonemap writes the final image (its output encoding with fxaa after it is not proven the same).
+//   13 CAS, 18/19 histogram  the live periphery limits them to the region in use: left whole, CAS writes invalid values
+//                       outside it (bloom spreads them) and the histogram meters stale pixels (the exposure).
+//   1-6, 8, 9, 12, 14-17 lighting, fog, atmosphere, tonemap, depth resolves, velocity packing, MSAA's antialiasing.
+// (7, 11, 20-24 have no expectations: pass_layout never fails them.)
+inline bool pass_optional(int kind) {
+    return kind >= 25 && kind <= 27;
+}
+
+// [experiment] ace_fingerprint_quarantine=<pass name or kind> (a test): that pass kind's pass_layout acts as mismatched
+// (quarantine, never remembered); 0 for none or an unknown pass.
+inline int parse_forced_pass(const wchar_t* text) {
+    if (!text || !text[0]) return 0;
+    wchar_t* end = nullptr;
+    const long n = std::wcstol(text, &end, 10);
+    if (end && *end == 0)
+        return n > 0 && n < 32 && std::wcscmp(pass_name_of_kind(static_cast<int>(n)), L"unknown") != 0
+                   ? static_cast<int>(n)
+                   : 0;
+    return pass_kind_of_name(text);
+}
+
 // "" when pass `kind`'s root signature `l` takes what the replays bind on it, else what differs.
 inline std::string pass_mismatch(int kind, const RootLayout& l) {
     for (const Expect& e : pass_expectations(kind))
@@ -321,7 +427,7 @@ enum class State : uint8_t { Unknown, Ok, Failed };
 
 // The fingerprints' results so far. Open (the API path may record and bind) once exe, stereo_flag and
 // scene_root_signature are Ok and none has failed; pass_layout is checked pass by pass while open, and a failure of any
-// closes it for good.
+// recorded here closes it for good (an optional pass's mismatch is quarantined by the caller, not recorded).
 struct Gate {
     State state[kCount] = {};
     std::string detail[kCount];
