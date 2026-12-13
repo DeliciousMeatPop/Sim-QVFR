@@ -1888,6 +1888,15 @@ target_compile_definitions(acc_package_keys_test PRIVATE UNICODE _UNICODE WIN32_
 target_compile_options(acc_package_keys_test PRIVATE /W4 /permissive- /utf-8)
 target_link_libraries(acc_package_keys_test PRIVATE sim_qvfr_launcher_shared)
 
+# A first-party mod's shim (src/mod_api/core_shim.cpp) against older cores' host tables (tests/mod_api_shim_test.cpp):
+# a program of its own, since the shim defines the core's functions as the one test program links them.
+add_executable(mod_api_shim_test tests/mod_api_shim_test.cpp src/mod_api/core_shim.cpp)
+target_include_directories(mod_api_shim_test PRIVATE src ${THIRD_PARTY}/openxr/include)
+target_compile_definitions(mod_api_shim_test PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX SIM_QVFR_MOD_BUILD)
+target_compile_options(mod_api_shim_test PRIVATE /W4 /permissive- /utf-8)
+target_link_libraries(mod_api_shim_test PRIVATE d3d11)
+target_link_options(mod_api_shim_test PRIVATE /Brepro)
+
 # The one test program: every test and check above (sim_qvfr_test), run by name (tests/tests_main.cpp.in).
 get_property(_tests GLOBAL PROPERTY SIM_QVFR_TESTS)
 set(SIM_QVFR_TEST_DECLARATIONS "")
@@ -2022,5 +2031,6 @@ foreach(_test IN LISTS SIM_QVFR_GPU_TESTS)
 endforeach()
 # ACC's settings variants run ten WARP frames' worth of processes one after another (about a minute alone).
 set_tests_properties(acc_settings_variants_test PROPERTIES TIMEOUT 900)
+add_test(NAME mod_api_shim_test COMMAND mod_api_shim_test)
 add_test(NAME test_scratch COMMAND ${CMAKE_COMMAND} -E make_directory ${_scratch_folders})
 set_tests_properties(test_scratch PROPERTIES FIXTURES_SETUP test_scratch)
