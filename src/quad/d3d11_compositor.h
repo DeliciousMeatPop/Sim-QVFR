@@ -27,6 +27,11 @@ public:
     // linear space with an sRGB format); used for typeless images.
     bool initialize(ID3D11Device* device, DXGI_FORMAT viewFormat);
     bool ready() const { return ready_; }
+    DXGI_FORMAT view_format() const { return viewFormat_; }
+    // Ready for swapchain images viewed as `viewFormat`: true at once when made for it; made again when made for
+    // another format (`*remade` true then: its helmet pieces went with it), since typeless images are read and
+    // written through that format. False: it couldn't be made.
+    bool ready_for(ID3D11Device* device, DXGI_FORMAT viewFormat, bool* remade = nullptr);
     // Draws both eyes into `output` (double-wide: eye e into its half; an array image of two slices: eye e into slice
     // e, the whole width) from `views` (eyes[e].outerSource and focusSource are regions of it). With the helmet in either eye (EyeComposition::helmet), the frame's light
     // is taken from the eyes' outer views first. Both images stay bound to nothing afterwards.

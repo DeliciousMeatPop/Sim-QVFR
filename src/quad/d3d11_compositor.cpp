@@ -84,6 +84,19 @@ bool D3D11Compositor::initialize(ID3D11Device* device, DXGI_FORMAT viewFormat) {
     return true;
 }
 
+bool D3D11Compositor::ready_for(ID3D11Device* device, DXGI_FORMAT viewFormat, bool* remade) {
+    if (remade)
+        *remade = false;
+    if (ready_ && viewFormat_ == viewFormat)
+        return true;
+    const bool was = ready_;
+    if (!initialize(device, viewFormat))
+        return false;
+    if (remade)
+        *remade = was;
+    return true;
+}
+
 ID3D11ShaderResourceView* D3D11Compositor::source(ID3D11Texture2D* texture) {
     auto& view = sources_[texture];
     if (!view) {

@@ -32,11 +32,19 @@ namespace simqvfr::layer {
 
 namespace {
 
+// wmr fixed output (v4d3d11_fixed_again): `chain` is about to be destroyed, so the views last sent on it can't go out
+// again.
+void v4d3d11_forget_fixed_last(XrSwapchain chain) {
+    if (v4d3d11.fixedLastValid && v4d3d11.fixedLast[0].subImage.swapchain == chain)
+        v4d3d11.fixedLastValid = false;
+}
+
 // The D3D11 output chain and compositor, made at the first composition (the game's format, double wide, each eye the
 // native eye at the focus density's scale: quad/output_density.h). Made again larger when a live change wants more
 // than it holds; the old chain goes a few compositions later. False: v4d3d11.failed, with the reason logged once.
 bool v4d3d11_resources(XrSession session, int64_t format) {
     if (v4d3d11.retiredChain && --v4d3d11.retiredFrames <= 0) {
+        v4d3d11_forget_fixed_last(v4d3d11.retiredChain);
         next.DestroySwapchain(v4d3d11.retiredChain);
         v4d3d11.retiredChain = XR_NULL_HANDLE;
     }
@@ -192,6 +200,7 @@ constexpr int kStockIdleFrames = 8;  // the runtime is surely done with the chai
 int stockIdleFrames = 0;
 void v4d3d11_release_for_stock() {
     if (v4d3d11.retiredChain) {
+        v4d3d11_forget_fixed_last(v4d3d11.retiredChain);
         next.DestroySwapchain(v4d3d11.retiredChain);
         v4d3d11.retiredChain = XR_NULL_HANDLE;
         v4d3d11.retiredFrames = 0;
@@ -200,6 +209,7 @@ void v4d3d11_release_for_stock() {
         return;
     const double mb = 4.0 * 2 * v4d3d11.outW * v4d3d11.outH * static_cast<double>(v4d3d11.outImages.size()) /
                       (1024.0 * 1024.0);
+    v4d3d11_forget_fixed_last(v4d3d11.outChain);
     next.DestroySwapchain(v4d3d11.outChain);
     v4d3d11.outChain = XR_NULL_HANDLE;
     v4d3d11.outImages.clear();
@@ -210,20 +220,33 @@ void v4d3d11_release_for_stock() {
 }
 
 // focus_layer: the compositor (no output chain: nothing is composed at native size). False: v4d3d11.failed.
+// With wmr fixed output it is made early, at the game's first colour swapchain (v4d3d11_prepare); a game whose first
+// such chain isn't its eye chain gets it made again here, once, for the eye chain's format (typeless images are read
+// and written through it).
 bool v4d3d11_compositor_ready(int64_t format) {
-    if (v4d3d11.compositor.ready())
+    const DXGI_FORMAT wanted = static_cast<DXGI_FORMAT>(format);
+    if (v4d3d11.compositor.ready() && v4d3d11.compositor.view_format() == wanted)
         return true;
     if (v4d3d11.failed)
         return false;
+    const DXGI_FORMAT made = v4d3d11.compositor.ready() ? v4d3d11.compositor.view_format() : DXGI_FORMAT_UNKNOWN;
     ID3D11Device* device;
     {
         std::lock_guard guard(quad.mutex);
         device = sessionGraphics.d3d11;
     }
-    if (!device || !v4d3d11.compositor.initialize(device, static_cast<DXGI_FORMAT>(format))) {
+    bool remade = false;
+    if (!device || !v4d3d11.compositor.ready_for(device, wanted, &remade)) {
         log_line("views4 d3d11: compositor unavailable; the headset shows views 0-1");
         v4d3d11.failed = true;
         return false;
+    }
+    if (remade) {
+        logf("views4 d3d11: compositor remade for the eye chain's format %lld (made for %d at an earlier swapchain)",
+             static_cast<long long>(format), static_cast<int>(made));
+        std::lock_guard guard(quad.mutex);
+        for (auto& tried : quad.helmetPiecesTried)
+            tried.clear();  // the pieces went with the old compositor: helmet_pieces loads them again
     }
     return true;
 }
