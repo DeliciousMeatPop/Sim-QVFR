@@ -12,6 +12,8 @@
 #include <dxgi1_4.h>
 
 #include "engine/texture_widen.h"
+#include "engine/upscale_service.h"
+#include "engine/vectors_service.h"
 #include "games/qvfr_off.h"
 #include "log.h"
 #include "probe/cpu_load.h"
@@ -333,6 +335,8 @@ XrResult XRAPI_CALL layerCreateSession(XrInstance instance, const XrSessionCreat
     if (XR_SUCCEEDED(r))
         profile_events_session_created(*session);  // before the game can poll an event for it
     if (XR_SUCCEEDED(r))
+        size_sweep_session_start();  // ([experiment] size_sweep: starts again in each session)
+    if (XR_SUCCEEDED(r))
         gaze_session_created(instance, info->systemId);
     if (XR_SUCCEEDED(r))
         native_quad_plan(instance, info->systemId);  // begun as a quad view session if the runtime composes them
@@ -419,6 +423,7 @@ XrResult XRAPI_CALL layerCreateSession(XrInstance instance, const XrSessionCreat
 }
 
 XrResult XRAPI_CALL layerDestroySession(XrSession session) {
+    size_sweep_session_end();  // ([experiment] size_sweep: no swept step kept past the session)
     deferred_destroys_flush("before the session goes");
     deferred_destroys_frame_thread(0);
     game->session_running(false);
@@ -440,6 +445,8 @@ XrResult XRAPI_CALL layerDestroySession(XrSession session) {
     eye_off_session_ended();
     submit_trace_session_ended();
     game->session_destroyed();
+    simqvfr::upscale::session_ended();  // the upscaler service's features and NGX / FSR, if the mod didn't stop it
+    simqvfr::vectors::session_ended();  // the vector helper's textures, after the mod let go of what it handed out
     dred_stop();
     d3d11_capture_stop();
     {

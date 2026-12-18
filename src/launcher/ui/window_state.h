@@ -130,8 +130,9 @@ enum Ctl {
     kCpuIsolateMain,
     // The same card's Turbo mode ([cpu] turbo, layer/turbo.h).
     kTurbo,
-    // The Picture tab's Frame generation card (LMU; layer/framegen.h): on, Automatic or Fixed 2x, Automatic's kick-in and
-    // headroom ([experiment] framegen, framegen_automatic, framegen_auto_below_percent, framegen_auto_headroom_percent).
+    // The Picture tab's Frame generation card (GameFeatures::frameGen; layer/framegen.h): on, Automatic or Fixed 2x,
+    // Automatic's kick-in and headroom ([experiment] framegen, framegen_automatic, framegen_auto_below_percent,
+    // framegen_auto_headroom_percent).
     kOwnFg, kOwnFgAuto, kOwnFgBelow, kOwnFgHeadroom,
     // The About pane's update check (update_check.h): the start-up switch, Check now, Download, and the action bar's badge.
     kUpdateCheck, kUpdateNow, kUpdateDownload, kUpdateBadge, kUpdateInstall,
@@ -973,7 +974,8 @@ std::wstring streaming_summary();
 // choice made, a control used.
 float lmu_game_page(float x, float y, float w, bool draw);
 bool lmu_game_shown();
-// A game with Sim-QVFR's own frame generation shown (LMU, ACE: the Picture tab's card, pane_games.cpp own_fg_card).
+// A game with Sim-QVFR's own frame generation shown (GameFeatures::frameGen: LMU, ACE, Assetto Corsa; the Picture tab's
+// card, pane_games.cpp own_fg_card).
 bool own_fg_game_shown();
 void lmu_game_refresh();
 bool lmu_game_ctl(Ctl id);

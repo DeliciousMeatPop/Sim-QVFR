@@ -72,6 +72,19 @@ struct GameFeatures {
     // the layer holds the launch's crop (layer/live_ini.cpp crop_held), the headset menu's View page and the launcher
     // say so.
     bool peripheryNextStart = false;
+    // The game's mod runs its views through Sim-QVFR's upscaler service (mod.json "features": {"upscaler": true};
+    // engine/upscale_service.h): the launcher shows the DLSS (or FSR) card with the controls the service honours (on,
+    // the upscaler, the focus views' mode, the presets, the FSR version, texture sharpening); the headset menu's page
+    // follows from the mod's own start (upscale::page_offered). Appended 2026-12-16: false for every other game.
+    bool upscalerService = false;
+    // Sim-QVFR's own frame generation ([experiment] framegen at launch, layer/framegen.h) offered for the game: the
+    // launcher's Picture card and the headset menu's section (LMU, ACE, Assetto Corsa). Before 2026-12-17 the launcher
+    // and the menu named LMU and ACE by id; this flag replaces those checks.
+    bool frameGen = false;
+    // With upscalerService: the game's mod applies no mip bias (the service hands one back; Assetto Corsa's hooks no
+    // sampler state), so the DLSS / FSR card and the headset's DLSS page leave Texture sharpening out. Appended
+    // 2026-12-17: false for every other game (a mod's game keeps the row: its mod may apply the bias).
+    bool noTextureSharpening = false;
 };
 
 // Sim-QVFR's own DLSS inside the game's anti-aliasing chain (the SCS games: sideLoadedDlss with layerMultiView;
