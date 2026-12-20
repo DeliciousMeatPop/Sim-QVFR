@@ -93,6 +93,8 @@ enum Ctl {
     kSharpen,
     // Periphery texture match ([quad] periphery_texture_match, Resolution pane; ACE).
     kTextureMatch,
+    // Lower periphery texture detail ([quad] periphery_detail_lower, periphery_detail_mips; Resolution pane, ACE).
+    kDetailLower, kDetailMips,
     // The GPU regulator ([regulator], Foveation card; a game with GameFeatures::gpuRegulator): the two switches (Focus
     // density, Periphery), the GPU time over which it lowers them and under which it raises them, the frames before a 1% step down and before a 1% step up.
     kRegFocus, kRegPeriphery, kRegRequireGpuBusy, kRegDecrease, kRegIncrease, kRegLowerFrames, kRegRaiseFrames,
@@ -192,7 +194,7 @@ enum Ctl {
     // (kModRemove0 + its index).
     kSettings, kModsOpenFolder, kModRemove0, kModRemoveLast = kModRemove0 + 7,
     // The Settings panel's System tray switches ([launcher] close_to_tray, tray_on_game_start; tray.cpp).
-    kCloseToTray, kTrayOnGameStart, kFocusLayerToggle,
+    kCloseToTray, kTrayOnGameStart, kFocusLayerToggle, kAceFourViews,
     // Settings > Streaming (pane_streaming.cpp): its Open… in the Settings panel, then the panel's controls ([mirror]:
     // enabled, window, spout, eye, fov, feed_width, unorm_srgb).
     kStreamingOpen, kStreamOn, kStreamWindow, kStreamSpout, kStreamEye, kStreamFov, kStreamFeed, kStreamColor,

@@ -456,6 +456,31 @@ Card composer_card() {
     return c;
 }
 
+// Assetto Corsa EVO's render path ([experiment] ace_multiview, read by its mod at the game's start): its focus views
+// drawn in the game's own stereo pass (the default) or by the classic replay of earlier versions.
+bool render_path_shown() {
+    return games::wide_id(games::launcher_game()) == L"ace";
+}
+
+Card render_path_card() {
+    Card c{Tab::Game, tr(L"Render path"), Applies::NextLaunch};
+    c.body = [](Body& b) {
+        b.toggle(kAceFourViews, tr(L"Four views in the game’s own pass"), app.s.aceFourViews,
+                 app.s.aceFourViews
+                     ? tr(L"On (the default): Assetto Corsa EVO draws the sharp focus views in the same pass as each eye, "
+                          L"with its own rain, spray and lighting.")
+                     : tr(L"Off: the classic replay of earlier versions, which draws the focus views again from a copy "
+                          L"of the game’s work."));
+        if (app.s.aceFourViews)
+            b.note(tr(L"Four views needs ACE’s DLSS at DLAA: in its other DLSS modes the focus view and frame "
+                      L"generation stop (the headset says so)."));
+        b.note(tr(L"Applies at the next start of the game. Turn it off to go back to the classic replay if something "
+                  L"looks wrong to you."));
+    };
+    c.reset = [](Settings& s) { s.aceFourViews = Settings{}.aceFourViews; };
+    return c;
+}
+
 // Sim-QVFR's frame generation (GameFeatures::frameGen: LMU, ACE, Assetto Corsa; layer/framegen.h), on the Picture tab
 // (picture.cpp, after the upscaler's cards): on (the next launch), Automatic or Fixed 2x and Automatic's two settings
 // (live; the headset menu's Game page has them too). The things that keep it off said, as the layer's FramegenBlock
@@ -500,9 +525,9 @@ Card own_fg_card() {
         else if (lmu_game_shown())
             b.note(tr(L"Le Mans Ultimate on Sim-QVFR’s own composition (not native quad views). Don’t use another frame "
                       L"generation (VectorXR, the headset’s own) at the same time: it stays off when it finds one."));
-        else if (games::wide_id(games::launcher_game()) == L"ace")  // its D3D12 replay composition
-            b.note(tr(L"Assetto Corsa EVO on Sim-QVFR’s replay composition, with DLSS on in the game (its motion vectors "
-                      L"make the frames between). Don’t use another frame "
+        else if (games::wide_id(games::launcher_game()) == L"ace")  // ACE's DLSS vectors on either render path
+            b.note(tr(L"Assetto Corsa EVO with DLSS on in the game: at DLAA on Four views (the default), or in any DLSS "
+                      L"mode on the classic replay (its motion vectors make the frames between). Don’t use another frame "
                       L"generation (VectorXR, the headset’s own) at the same time: it stays off when it finds one."));
         else if (games::wide_id(games::launcher_game()) == L"ac")  // its mod's vectors (camera, cars' learned motion)
             b.note(
@@ -822,6 +847,11 @@ bool game_core_card(const std::string& id, Card& out) {
         if (!composer_game_shown())
             return false;
         out = composer_card();
+    }
+    else if (id == "render_path") {
+        if (!render_path_shown())
+            return false;
+        out = render_path_card();
     }
     else if (id == "diagnostics")
         out = diagnostics_card();

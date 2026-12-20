@@ -86,6 +86,10 @@ struct GameFeatures {
     // sampler state), so the DLSS / FSR card and the headset's DLSS page leave Texture sharpening out. Appended
     // 2026-12-17: false for every other game (a mod's game keeps the row: its mod may apply the bias).
     bool noTextureSharpening = false;
+    // Lower periphery texture detail ([quad] periphery_detail_lower and periphery_detail_mips, live; the core's D3D12
+    // multi-view service, d3d12_multiview.h Options::peripheryMip): the eyes sample their textures coarser mips, the
+    // focus views the game's. Offered in the launcher and the headset menu only with this. Appended 2026-12-18.
+    bool peripheryTextureDetail = false;
 };
 
 // Sim-QVFR's own DLSS inside the game's anti-aliasing chain (the SCS games: sideLoadedDlss with layerMultiView;
