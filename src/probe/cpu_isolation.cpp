@@ -11,6 +11,7 @@
 #include <windows.h>
 
 #include "../log.h"
+#include "wine.h"
 
 namespace simqvfr {
 
@@ -127,6 +128,12 @@ void plan_once() {
     iso.cpus = cpu_topology();
     iso.plan = isolation_plan(iso.cpus);
     iso.ids.assign(iso.cpus.size(), 0);
+    if (running_on_wine()) {  // its CPU-set calls are stubs (wine.h): nothing to isolate with
+        iso.plan.valid = false;
+        iso.plan.why = "Wine or Proton: no CPU sets to isolate with";
+        logf("cpu isolation: off on this PC (%s); nothing changes", iso.plan.why);
+        return;
+    }
     ULONG length = 0;
     GetSystemCpuSetInformation(nullptr, 0, &length, GetCurrentProcess(), 0);
     std::vector<uint8_t> buffer(length);
@@ -175,17 +182,17 @@ bool apply(bool on) {
     if (!on) {
         if (!iso.isolated)
             return true;  // nothing of ours to take back
-        bool ok = SetProcessDefaultCpuSets(GetCurrentProcess(), nullptr, 0) != FALSE;
+        bool ok = set_process_default_cpu_sets(GetCurrentProcess(), nullptr, 0) != FALSE;
         if (iso.thread)
-            ok &= SetThreadSelectedCpuSets(iso.thread, nullptr, 0) != FALSE;
+            ok &= set_thread_selected_cpu_sets(iso.thread, nullptr, 0) != FALSE;
         iso.isolated = false;
         return ok;
     }
     if (iso.isolated && iso.threadId == GetCurrentThreadId())
         return true;
     ULONG processSets = 0, threadSets = 0;
-    GetProcessDefaultCpuSets(GetCurrentProcess(), nullptr, 0, &processSets);
-    GetThreadSelectedCpuSets(GetCurrentThread(), nullptr, 0, &threadSets);
+    get_process_default_cpu_sets(GetCurrentProcess(), nullptr, 0, &processSets);
+    get_thread_selected_cpu_sets(GetCurrentThread(), nullptr, 0, &threadSets);
     // An affinity narrower than every processor (a Process Lasso rule pinning the game to one CCD, the game's own):
     // the player or the game chose the cores already.
     DWORD_PTR processMask = 0, systemMask = 0;
@@ -220,10 +227,10 @@ bool apply(bool on) {
         iso.threadId = GetCurrentThreadId();
     }
     const std::vector<ULONG> others = ids_of(iso.plan.others), main = ids_of(iso.plan.mainCpus);
-    if (!SetProcessDefaultCpuSets(GetCurrentProcess(), others.data(), static_cast<ULONG>(others.size())))
+    if (!set_process_default_cpu_sets(GetCurrentProcess(), others.data(), static_cast<ULONG>(others.size())))
         return false;
-    if (!SetThreadSelectedCpuSets(iso.thread, main.data(), static_cast<ULONG>(main.size()))) {
-        SetProcessDefaultCpuSets(GetCurrentProcess(), nullptr, 0);  // undone: the core free for every thread again
+    if (!set_thread_selected_cpu_sets(iso.thread, main.data(), static_cast<ULONG>(main.size()))) {
+        set_process_default_cpu_sets(GetCurrentProcess(), nullptr, 0);  // undone: the core free for every thread again
         return false;
     }
     iso.isolated = true;

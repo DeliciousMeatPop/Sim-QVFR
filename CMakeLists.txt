@@ -120,6 +120,14 @@ add_library(minhook STATIC
   ${THIRD_PARTY}/minhook/src/hde/hde64.c)
 target_include_directories(minhook PUBLIC ${THIRD_PARTY}/minhook/include)
 
+# miniz 3.1.2, vendored (third_party/README.md): the launcher's own zip reader, used when Windows' tar.exe can't
+# start (Wine and Proton have none; src/launcher/install.cpp). Upstream's file as it is: its warnings are not ours.
+add_library(miniz STATIC ${THIRD_PARTY}/miniz/miniz.c)
+target_include_directories(miniz PUBLIC ${THIRD_PARTY}/miniz)
+# No stdio (archives are read through our callbacks) and no zlib-named macros (compress, inflate) leaking into our code.
+target_compile_definitions(miniz PUBLIC MINIZ_NO_STDIO MINIZ_NO_ZLIB_COMPATIBLE_NAMES)
+target_compile_options(miniz PRIVATE /W0)
+
 # NVIDIA's NGX SDK (its include folder and nvsdk_ngx_s.lib), for DLSS called by us (src/engine/ngx_dlss.h): not in this
 # repository. Unset: the code builds without it and answers that DLSS is unavailable.
 # Its place inside a checkout, gitignored (never committed or published): third_party/nvidia-dlss-sdk, taken when
@@ -263,7 +271,7 @@ set(SIM_QVFR_ACC_SOURCES
 add_library(sim_qvfr_core STATIC
   src/games/games.cpp src/games/multi_view.cpp src/games/qvfr_off.cpp src/games/game_notice.cpp src/log.cpp src/layer_chain.cpp
   src/probe/probe.cpp src/probe/hang_watch.cpp src/probe/aftermath.cpp
-  src/probe/d3d11_capture.cpp src/probe/d3d12_trace.cpp src/probe/dred.cpp src/probe/pass_census.cpp src/probe/pix_capture.cpp src/probe/cpp_exceptions.cpp src/probe/gpu_frame_timer.cpp src/probe/d3d11_compose_timer.cpp src/probe/gpu_load.cpp src/probe/cpu_load.cpp src/probe/cpu_placement.cpp src/probe/cpu_isolation.cpp src/probe/cpu_profile.cpp src/probe/vram_census.cpp src/probe/run_exit.cpp
+  src/probe/d3d11_capture.cpp src/probe/d3d12_trace.cpp src/probe/dred.cpp src/probe/pass_census.cpp src/probe/pix_capture.cpp src/probe/cpp_exceptions.cpp src/probe/gpu_frame_timer.cpp src/probe/d3d11_compose_timer.cpp src/probe/gpu_load.cpp src/probe/cpu_load.cpp src/probe/cpu_placement.cpp src/probe/cpu_isolation.cpp src/probe/wine.cpp src/probe/cpu_profile.cpp src/probe/vram_census.cpp src/probe/run_exit.cpp
   src/probe/d3d12_vtable_index.c
   src/engine/d3d11_section_timer.cpp src/engine/multi_view_shaders.cpp src/engine/texture_widen.cpp src/engine/context_hooks.cpp src/engine/dlss_views.cpp src/engine/nvof_flow.cpp src/engine/ngx_dlss.cpp src/engine/nr_views.cpp src/engine/ngx_nr.cpp src/engine/d3d12_bridge.cpp src/engine/fsr_upscale.cpp src/games/adapters.cpp src/mod_api/plugin_adapter.cpp src/mod_api/mod_guard.cpp src/mod_api/host_services.cpp src/engine/vectors_service.cpp src/engine/upscale_service.cpp src/mod_api/compare_regions.cpp src/mod_api/mod_loader.cpp src/mod_api/mod_trust.cpp src/mod_api/mod_settings.cpp src/engine/code_patch.cpp src/engine/code_shapes.cpp src/engine/object_vtable.cpp src/engine/d3d11_vtables.cpp src/engine/dxbc_patch.cpp src/engine/dxil_rewrite.cpp src/engine/shader_dump.cpp src/engine/d3d12_multiview.cpp src/engine/d3d12_gpu_profile.cpp src/engine/nvapi_stereo.cpp src/engine/nvapi_gpus.cpp src/engine/gpu_marks.cpp src/engine/d3d11_debug.cpp src/engine/d3d11_copy_guard.cpp src/engine/image_compare.cpp
   src/quad/compositor.cpp src/quad/helmet_pieces.cpp src/quad/d3d11_compositor.cpp src/quad/d3d11_view_resample.cpp src/quad/d3d11_depth_probe.cpp src/quad/d3d11_fixation.cpp src/quad/focus_outline.cpp src/quad/settings_menu.cpp src/quad/menu_panel.cpp
@@ -1858,11 +1866,11 @@ add_library(sim_qvfr_launcher_shared OBJECT src/games/games.cpp src/launcher/set
   src/launcher/explicit_layers.cpp src/launcher/implicit_layer.cpp src/launcher/session_history.cpp src/launcher/preflight.cpp src/launcher/openvr_dll.cpp src/input/hotkeys.cpp
   src/launcher/leftovers.cpp
   src/launcher/log_retention.cpp src/launcher/signature_check.cpp src/launcher/mod_catalog.cpp src/launcher/mod_update.cpp src/launcher/game_picker.cpp src/launcher/crash_blame.cpp src/launcher/safe_mode.cpp src/mod_api/mod_trust.cpp src/mod_api/mod_settings.cpp
-  src/profile/profiles.cpp src/launcher/update_check.cpp src/launcher/install.cpp src/quad/osd.cpp)
+  src/profile/profiles.cpp src/launcher/update_check.cpp src/launcher/install.cpp src/launcher/zip_reader.cpp src/quad/osd.cpp)
 target_include_directories(sim_qvfr_launcher_shared PRIVATE src)
 target_compile_definitions(sim_qvfr_launcher_shared PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_compile_options(sim_qvfr_launcher_shared PRIVATE /W4 /permissive- /utf-8)
-target_link_libraries(sim_qvfr_launcher_shared PUBLIC bcrypt winhttp version wintrust crypt32 wevtapi shell32 ole32)
+target_link_libraries(sim_qvfr_launcher_shared PUBLIC bcrypt winhttp version wintrust crypt32 wevtapi shell32 ole32 miniz)
 target_precompile_headers(sim_qvfr_launcher_shared PRIVATE ${SIM_QVFR_PCH})
 
 # Local analysis tools (src/probe/local_analysis.h): the developer's own, in a folder outside the repository, never

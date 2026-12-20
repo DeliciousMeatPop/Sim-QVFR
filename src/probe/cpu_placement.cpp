@@ -15,6 +15,7 @@
 #include <windows.h>
 
 #include "../log.h"
+#include "wine.h"
 
 namespace simqvfr {
 
@@ -257,6 +258,8 @@ std::vector<uint64_t> idle_cycles(const std::vector<LogicalCpu>& cpus) {
 // under Game Mode.
 std::vector<int> parked_per_kind() {
     std::vector<int> parked(placement.kinds.labels.size(), 0);
+    if (running_on_wine())
+        return parked;  // CPU sets left alone under Wine (wine.h)
     ULONG length = 0;
     GetSystemCpuSetInformation(nullptr, 0, &length, GetCurrentProcess(), 0);
     if (!length)
@@ -370,7 +373,7 @@ std::string process_state() {
     DWORD_PTR mine = 0, system = 0;
     GetProcessAffinityMask(GetCurrentProcess(), &mine, &system);
     ULONG sets = 0;
-    const BOOL noSets = GetProcessDefaultCpuSets(GetCurrentProcess(), nullptr, 0, &sets);
+    const BOOL noSets = get_process_default_cpu_sets(GetCurrentProcess(), nullptr, 0, &sets);  // Wine: a stub (wine.h)
     const int own = static_cast<int>(__popcnt64(mine)), all = static_cast<int>(__popcnt64(system));
     char affinity[64];
     if (own == all)
@@ -527,7 +530,7 @@ void cpu_placement_report(const std::vector<ThreadLoad>& busiest) {
         const bool known = GetThreadIdealProcessorEx(h, &ideal);
         const int priority = GetThreadPriority(h);
         ULONG sets = 0;
-        const BOOL noSets = GetThreadSelectedCpuSets(h, nullptr, 0, &sets);
+        const BOOL noSets = get_thread_selected_cpu_sets(h, nullptr, 0, &sets);
         CloseHandle(h);
         // The ideal processor's kind only says something where there is more than one.
         const std::string where = kinds > 1 ? " ideal " + (known ? kind_of_processor(ideal) : std::string("?")) + "," : "";
