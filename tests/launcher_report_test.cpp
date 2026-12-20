@@ -279,6 +279,88 @@ int SIM_QVFR_TEST_MAIN() {
                       idZipped.find(utf16("C:\\Users\\00\\x")) != std::string::npos && idZipped.find("GAMING-PC") == std::string::npos &&
                       idZipped.find("Users\\al\\") == std::string::npos && idZipped.find(utf16("Users\\al")) == std::string::npos,
                   "report: the zip's files and dumps go in without the names");
+
+            // The game's stdout (openxr-loader.log) names the player as its logs do: AC EVO's car lines put the
+            // driver name before the SteamID64; AI drivers (no SteamID) keep theirs.
+            const std::string ace =
+                "SteamInternal_SetMinidumpSteamID:  Caching Steam ID:  76561198000000002 [API loaded no]\n"
+                "[info] [C:1|G:0] [ServerVehicleSystem][4698ce50-a470] Creating Car (Sam Racer\t76561198000000002)\n"
+                "[info] [C:2|G:0] [ServerVehicleSystem][4df4b813-c2cc] Creating Car (Gavin Payne\tPAYN00)\n"
+                "[info] assigning pit slot 0 competitor_id 765611980000000024cebd6c4 car_number 16\n"
+                "[info] Connecting Car 4cebd6c4 (Sam Racer | 76561198000000002 (AI: false)\n"
+                "[gameplay] [info] #5 - [16] Sam Racer\n";
+            const std::string aceWant =
+                "SteamInternal_SetMinidumpSteamID:  Caching Steam ID:  <steam id> [API loaded no]\n"
+                "[info] [C:1|G:0] [ServerVehicleSystem][4698ce50-a470] Creating Car (<player>\t<steam id>)\n"
+                "[info] [C:2|G:0] [ServerVehicleSystem][4df4b813-c2cc] Creating Car (Gavin Payne\tPAYN00)\n"
+                "[info] assigning pit slot 0 competitor_id <steam id>4cebd6c4 car_number 16\n"
+                "[info] Connecting Car 4cebd6c4 (<player> | <steam id> (AI: false)\n"
+                "[gameplay] [info] #5 - [16] <player>\n";
+            check(redact_game_log(ace) == aceWant,
+                  "report: AC EVO's player name before a SteamID64 and wherever else it stands, every SteamID64 "
+                  "(one followed by a car id too); an AI driver's name kept");
+            const std::vector<std::string> aceNames = game_log_names(ace);
+            check(std::find(aceNames.begin(), aceNames.end(), "Sam Racer") != aceNames.end() &&
+                      std::find(aceNames.begin(), aceNames.end(), "Gavin Payne") == aceNames.end(),
+                  "report: the player's name learned from the car lines, not an AI driver's");
+            check(redact_game_log("results: Sam Racer won", {"Sam Racer"}) == "results: <player> won",
+                  "report: a name another file gave away taken out too");
+
+            // The Steam names this PC signed in with (loginusers.vdf) and SteamID64s out of text and dumps.
+            const std::string vdf =
+                "\"users\"\n{\n\t\"76561198000000002\"\n\t{\n\t\t\"AccountName\"\t\t\"sam_login\"\n"
+                "\t\t\"PersonaName\"\t\t\"Sam Racer\"\n\t\t\"MostRecent\"\t\t\"1\"\n\t}\n}\n";
+            check(steam_login_names(vdf) == std::vector<std::wstring>{L"sam_login", L"Sam Racer"},
+                  "report: the Steam account and persona names from loginusers.vdf");
+            Identity steamWho = who;
+            steamWho.names = {L"sam_login", L"Sam Racer"};
+            check(redact_identity("user: SAM RACER [0x1] as sam_login, id 76561198000000002; samracer kept", steamWho,
+                                  false) == "user: <player> [0x1] as <player>, id <steam id>; samracer kept",
+                  "report: the Steam names in any case as words, and the SteamID64, out of text");
+            const std::string steamDump = std::string("MDMP\0\0", 6) + utf16("Sam Racer 76561198000000002") + " x";
+            const std::string steamDumpOut = redact_identity(steamDump, steamWho, true);
+            check(steamDumpOut.size() == steamDump.size() &&
+                      steamDumpOut.find(utf16("000000000 00000000000000000")) != std::string::npos,
+                  "report: and zeroed in a dump, its size kept");
+            check(redact_identity("id 76561198000000002", Identity{}, false) == "id <steam id>",
+                  "report: SteamID64s out even with no names known");
+
+            // In the zip: openxr-loader.log through the game log rules, the name it gave away out of every other file.
+            const std::vector<ReportFile> aceEntries = {
+                {kLoaderOutputName, L"", ace, 0},
+                {L"session-1.log", L"", "focus on; driver Sam Racer in the box", 0},
+                {L"hang-2.dmp", L"", std::string("MDMP") + utf16("driver Sam Racer"), 0}};
+            const std::wstring aceZip = (folder / L"report" / L"ace.zip").wstring();
+            std::string aceZipped;
+            check(write_zip(aceZip, aceEntries, who).empty() && read_file(aceZip, aceZipped) &&
+                      aceZipped.find("Sam Racer") == std::string::npos &&
+                      aceZipped.find(utf16("Sam Racer")) == std::string::npos &&
+                      aceZipped.find("76561198000000002") == std::string::npos &&
+                      aceZipped.find("Creating Car (<player>\t<steam id>)") != std::string::npos &&
+                      aceZipped.find("driver <player> in the box") != std::string::npos &&
+                      aceZipped.find("Gavin Payne") != std::string::npos,
+                  "report: the zip's loader output without the player's name and SteamID, nor any other file");
+
+            // An old zip read back (tools/redact_zip): the entries as written, then redacted again.
+            const std::wstring oldZip = (folder / L"report" / L"old.zip").wstring();
+            std::string oldBytes, againBytes;
+            std::vector<ReportFile> oldEntries;
+            const bool readBack = write_zip(oldZip, {{kLoaderOutputName, L"", "plain text", 0}}, Identity{}).empty() &&
+                                  read_file(oldZip, oldBytes) && read_zip(oldBytes, oldEntries).empty();
+            check(readBack && oldEntries.size() == 1 && oldEntries[0].name == kLoaderOutputName &&
+                      oldEntries[0].data == "plain text",
+                  "report: a stored zip read back entry by entry");
+            oldEntries[0].data = ace;
+            check(write_zip(oldZip, oldEntries, Identity{}).empty() && read_file(oldZip, againBytes) &&
+                      againBytes.find("Sam Racer") == std::string::npos &&
+                      againBytes.find("76561198000000002") == std::string::npos,
+                  "report: and through today's redaction again");
+            std::vector<ReportFile> none;
+            std::string deflated = oldBytes;
+            deflated[8] = 8;  // local header method: deflate
+            deflated[deflated.find("PK\x01\x02") + 10] = 8;
+            check(!read_zip("not a zip", none).empty() && !read_zip(deflated, none).empty() && none.empty(),
+                  "report: a damaged or compressed zip is refused with a reason");
         }
 
         // A failed launch (main.cpp run_and_record): its launch-failed.txt zipped, its ERROR line for the issue without
