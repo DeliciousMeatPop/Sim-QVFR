@@ -87,6 +87,8 @@ enum Ctl {
     kOsdOn, kOsdYaw, kOsdPitch, kOsdSize, kOsdPanel,
     // Its style ([osd] style) and look to show ([osd] look_to_show, look_to_show_dim); the clock's own ([clock]).
     kOsdCompact, kLookToShow, kLookDim, kClockLook, kClockLookDim,
+    // The regulator's gauges beside the overlay ([osd] regulator_gauges; a game with a GPU regulator).
+    kRegGauges,
     // The clock ([clock], Headset pane).
     kClockOn, kClockYaw, kClockPitch, kClockSize, kClockPanel, kClock24,
     // Sharpening ([quad] sharpen_percent, Resolution pane).
@@ -334,7 +336,7 @@ inline constexpr UINT kCaptureMs = 30;
 // The hotkeys' names, in HotkeyAction's order.
 inline constexpr const wchar_t* kHotkeyLabels[kHotkeyActions] = {
     I18N(L"Open or close"), I18N(L"Up"),          I18N(L"Down"),        I18N(L"Left"),         I18N(L"Right"),
-    I18N(L"Overlay"),       I18N(L"Helmet visor"), I18N(L"CPU capture"), I18N(L"Frame capture"), I18N(L"QVFR on / off, to compare"),
+    I18N(L"Overlay"),       I18N(L"Helmet visor"), I18N(L"CPU capture"), I18N(L"Frame capture"), I18N(L"QVFR on or off, to compare"),
     I18N(L"Clock")};
 
 struct Hit {
@@ -861,6 +863,8 @@ std::wstring friendly_layer(const std::string& name, const std::wstring& manifes
 std::wstring limited_text(const std::wstring& reason);
 // overview.cpp: a session's time ("2026-11-12 14:35") as the launcher shows it ("12 Nov, 14:35").
 std::wstring short_time(const std::wstring& time);
+// overview.cpp: a session's time, stint and length ("14 Dec, 16:21, stint 2, 9 min"; `last`: "… (last)").
+std::wstring session_when(const SessionRecord& r, bool last);
 void edit_launcher_layers(const std::function<void(LauncherLayers&)>& change);
 void toggle_layer(int i);
 void move_layer(int i, int step);

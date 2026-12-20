@@ -316,6 +316,7 @@ void activate(Ctl id, int option) {
     case kOsdOn: app.s.osd.enabled = !app.s.osd.enabled; changed(); return;
     case kOsdCompact: app.s.osd.compact = !app.s.osd.compact; changed(); return;
     case kLookToShow: app.s.osd.lookToShow = !app.s.osd.lookToShow; changed(); return;
+    case kRegGauges: app.s.osd.regulatorGauges = !app.s.osd.regulatorGauges; changed(); return;
     case kClockLook: app.s.clock.lookToShow = !app.s.clock.lookToShow; changed(); return;
     case kClockOn: app.s.clock.enabled = !app.s.clock.enabled; changed(); return;
     case kClock24: app.s.clock.hour24 = !app.s.clock.hour24; changed(); return;
@@ -593,6 +594,7 @@ bool space_control(Ctl id) {
     case kOsdOn:
     case kOsdCompact:
     case kLookToShow:
+    case kRegGauges:
     case kClockLook:
     case kClockOn:
     case kClock24:
@@ -761,7 +763,9 @@ void on_key(WPARAM key) {
             launch();
         return;
     }
-    app.keyboard = true;
+    // A modifier alone (Ctrl before Ctrl+Z, Shift before a click) isn't keyboard use: no rings for it (:focus-visible).
+    if (key != VK_SHIFT && key != VK_CONTROL && key != VK_MENU && key != VK_LWIN && key != VK_RWIN)
+        app.keyboard = true;
     if (const int* v = slider_value(app.focus)) {
         const Range r = slider_range(app.focus);
         int nv = *v;
