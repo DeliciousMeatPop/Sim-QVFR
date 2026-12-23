@@ -7,6 +7,8 @@
 
 # Sim-QVFR
 
+> A fork of [Williem3/Sim-QVFR](https://github.com/Williem3/Sim-QVFR) that also works with games that aren't from Steam: see [FORK.md](FORK.md).
+
 **More frames per second in VR, with a sharp picture where you're looking.**
 
 Sim-QVFR is a mod manager for foveated rendering in VR sims. Its core draws the part of the view you're looking at in

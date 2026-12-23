@@ -10,6 +10,7 @@
 #include "../preflight.h"
 #include "../install.h"
 #include "../update_check.h"
+#include "../../fork/fork.h"
 #include "launcher_version.h"
 #include "window_state.h"
 #include "controls.h"
@@ -26,7 +27,7 @@ void start_update_check() {
         std::string body;
         // The longer list (100, not 10): each mod's release is one of the repository's releases, so ten newer mod
         // releases would hide the newest Sim-QVFR release from the short one.
-        if (fetch_releases(body, result->error, kModReleasesApiPath)) {
+        if (fetch_releases(body, result->error, fork::kReleasesApiPath)) {
             result->ok = newest_release(body, result->release, channel_named(SIM_QVFR_CHANNEL));
             if (!result->ok)
                 result->error = tr(L"GitHub lists no release");  // About shows it
@@ -150,7 +151,7 @@ std::wstring launcher_folder() { return std::filesystem::path(app.ini).parent_pa
 
 // Install is offered for a newer release with a zip GitHub gives a SHA-256 for, in a packaged install.
 bool installable() {
-    return app.update == Update::Available && !app.release.zipSha256.empty() && trusted_download(app.release.zipUrl) &&
+    return app.update == Update::Available && !app.release.zipSha256.empty() && fork::trusted_download(app.release.zipUrl) &&
            packaged_install(launcher_folder());
 }
 
@@ -187,7 +188,7 @@ void run_install(bool toStable = false) {
                                                                                reinterpret_cast<LPARAM>(copy)))
                                                                  delete copy;
                                                          },
-                                                         toStable, true));
+                                                         toStable, fork::kRequireSigned));
         if (toStable && result->ok)
             carry_game_settings_to_legacy(ini, result->backup);
         if (!PostMessageW(hwnd, kInstallDoneMessage, 0, reinterpret_cast<LPARAM>(result)))
@@ -239,7 +240,7 @@ void start_go_previous() {
     std::thread([hwnd = app.hwnd, mine = widen(SIM_QVFR_VERSION)] {
         auto* result = new UpdateResult;
         std::string body;
-        if (fetch_releases(body, result->error, kModReleasesApiPath)) {
+        if (fetch_releases(body, result->error, fork::kReleasesApiPath)) {
             result->ok = previous_release(body, result->release, mine);
             if (!result->ok)
                 result->error = tr(L"GitHub lists no release before this one");
@@ -257,7 +258,7 @@ void go_previous_found(UpdateResult* r) {
         return;
     }
     const Release previous = result->release;
-    if (previous.zipSha256.empty() || !trusted_download(previous.zipUrl)) {
+    if (previous.zipSha256.empty() || !fork::trusted_download(previous.zipUrl)) {
         notify(tr(L"Couldn’t find the previous release"),
                trf(L"{version} has no package with a checksum to install from here. Download it from GitHub instead.",
                    {{L"version", previous.tag}}));

@@ -8,6 +8,7 @@
 #include <windows.h>
 #include <winhttp.h>
 
+#include "../fork/fork.h"
 #include "../lang.h"
 #include "../sha256_file.h"
 #include "../text.h"
@@ -342,7 +343,7 @@ InstallResult install_release(const std::wstring& folderText, const std::string&
     InstallResult r;
     const fs::path folder = folderText, update = folder / L"update", staged = update / L"staged";
     std::error_code ec;
-    if (!trusted_download(url) || sha256.size() != 64 || size == 0 || size > kMaxDownload) {
+    if (!fork::trusted_download(url) || sha256.size() != 64 || size == 0 || size > kMaxDownload) {
         r.error = tr(L"the release's download isn't one to trust");
         return r;
     }

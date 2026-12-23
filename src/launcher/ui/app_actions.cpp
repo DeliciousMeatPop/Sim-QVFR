@@ -20,6 +20,7 @@
 #include "../settings.h"
 #include "../safe_mode.h"
 #include "../session_history.h"
+#include "../../fork/game_stores.h"
 #include "../../games/game.h"
 #include "../../engine/fsr_probe.h"
 #include "../../ini_put.h"
@@ -343,6 +344,7 @@ void refresh_checks() {
     in.gameStarting = launchState == LaunchState::Starting;
     in.gameHasLayer |= in.gameRunning && launchState == LaunchState::Running;
     app.checks = preflight_checks(in);
+    fork::adjust_checks(app.checks, exe, app.ini);
 }
 
 int* slider_value(Ctl id) {

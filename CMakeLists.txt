@@ -2207,6 +2207,8 @@ target_compile_options(mod_api_shim_test PRIVATE /W4 /permissive- /utf-8)
 target_link_libraries(mod_api_shim_test PRIVATE d3d11)
 target_link_options(mod_api_shim_test PRIVATE /Brepro)
 
+include(cmake/fork.cmake)  # this fork's own (FORK.md)
+
 # The one test program: every test and check above (sim_qvfr_test), run by name (tests/tests_main.cpp.in).
 get_property(_tests GLOBAL PROPERTY SIM_QVFR_TESTS)
 set(SIM_QVFR_TEST_DECLARATIONS "")

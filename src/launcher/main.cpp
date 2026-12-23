@@ -41,6 +41,7 @@
 #include <tlhelp32.h>
 
 #include "../engine/nvapi_gpus.h"
+#include "../fork/game_stores.h"
 #include "../games/ace/vr_settings.h"
 #include "../games/game.h"
 #include "../ini.h"
@@ -198,7 +199,9 @@ std::wstring game_folder(const std::wstring& ini, const games::GameInfo& game = 
     std::wstring set = ini_string(ini, L"launcher", (L"game_dir_" + games::wide_id(game)).c_str());
     if (set.empty() && game.id == std::string_view("ace"))
         set = ini_string(ini, L"launcher", L"game_dir");
-    return set.empty() ? find_game_folder(game) : set;
+    if (set.empty())
+        set = find_game_folder(game);
+    return set.empty() ? simqvfr::fork::find_store_folder(game) : set;
 }
 
 // A game's exe under `folder` (the chosen game's by default).
@@ -704,6 +707,9 @@ int run(bool dryRun, LaunchedGame* launched = nullptr) {
     auto variables =
         launch_variables(plan, runFolder.wstring(), iniCopy.wstring(), log.wstring(), runtime_info_path(), ini.wstring(),
                          info.openComposite != nullptr);  // OpenComposite's loader mangles a list of layers
+    const bool steamGame = simqvfr::fork::needs_steam(settings.wstring(), info, game);
+    if (!steamGame)
+        simqvfr::fork::drop_steam_ids(variables);
     // How the launcher starts it: through the anti-cheat's bootstrapper, or the exe itself, with this process's id
     // (games/game.h kLaunchVariable). The core takes a mod's game as protected unless it sees "direct:" with its own
     // parent's id.
@@ -803,7 +809,7 @@ int run(bool dryRun, LaunchedGame* launched = nullptr) {
     for (const auto& [name, value] : variables)
         say(L"  set " + name + L"=" + value);
 
-    const bool gameRunning = process_running(info.exeName), steamRunning = process_running(L"steam.exe");
+    const bool gameRunning = process_running(info.exeName), steamRunning = !steamGame || process_running(L"steam.exe");
     // The SCS games' own DLSS or AMD FSR runs inside their TAA chain: with QVFR and [dlss] on (either upscaler), the
     // game's anti-aliasing set to TAA in its config.cfg before the start (scs_game_config.h: one line, a backup first; a
     // dry run only says).
@@ -841,7 +847,7 @@ int run(bool dryRun, LaunchedGame* launched = nullptr) {
         launchVariables.push_back(
             {L"VK_INSTANCE_LAYERS", list_first(environment, L"VK_INSTANCE_LAYERS", L"VK_LAYER_SIM_qvfr_early")});
     }
-    std::wstring block = environment_block(environment, launchVariables);
+    std::wstring block = environment_block(steamGame ? environment : simqvfr::fork::without_steam_ids(environment), launchVariables);
     // The game's OpenXR start; through the anti-cheat, the bootstrapper passes the arguments on.
     const fs::path startExe = viaAntiCheat ? bootstrapper : !launchProgram.empty() ? launchProgram : exe;
     std::wstring command = L"\"" + startExe.wstring() + L"\" " + info.launchArgs;
