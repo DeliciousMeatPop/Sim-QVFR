@@ -1,0 +1,186 @@
+# This fork's releases (FORK.md, Releasing). Two uses:
+#   - Every push that touches code builds the package on GitHub's Windows runner and runs every offline test. Nothing is
+#     published: the zip is kept as a downloadable artifact for 14 days.
+#   - Actions > Fork release > Run workflow, on the default branch: the same build, then published as the next release.
+# The version is upstream's (SIM_QVFR_RELEASE in CMakeLists.txt) with the next free fourth number: 2.0.6.1, 2.0.6.2...
+#
+# Only the program is published. The game mods built along with it are unsigned and stay on the runner: players get
+# upstream's signed ones. NVIDIA's and AMD's SDKs come at the commits upstream's mod-build.yml names, so they follow
+# upstream's updates; package.ps1 checks each DLL that ships for its maker's signature. -NoScan and -SkipTest load_test
+# as in nightly-package.yml: a runner has no current Defender signatures and no real GPU.
+name: Fork release
+
+on:
+  push:
+    branches: ['**']
+    paths-ignore: ['**.md', 'docs/**', '.github/ISSUE_TEMPLATE/**']
+  workflow_dispatch:
+    inputs:
+      notes:
+        description: What changed (shown on the release page; may be empty)
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  # One release at a time, never cancelled; a newer push replaces an older push's build.
+  group: fork-release-${{ github.event_name == 'workflow_dispatch' && 'publish' || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+
+env:
+  # Microsoft's DirectX Shader Compiler, from its NuGet package (Microsoft.Direct3D.DXC).
+  DXC_VERSION: 1.9.2609.5
+  DXC_SHA256: 73cfa082245918c2cc1ec6740250eb7377e83a757b3b3a3e16e0d71535bfbfc3
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 150
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+    steps:
+      - name: Releases come from the default branch only
+        if: github.event_name == 'workflow_dispatch' && github.ref_name != github.event.repository.default_branch
+        shell: powershell
+        run: throw 'Choose the default branch in Run workflow'
+
+      - name: Check out the fork
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          path: src
+          fetch-depth: 0  # package.ps1 reads the history; the tags give the next version
+          persist-credentials: false
+
+      - name: The version, and the SDK commits upstream builds with
+        id: plan
+        shell: powershell
+        working-directory: src
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $cmake = Get-Content -LiteralPath 'CMakeLists.txt' -Raw
+          if ($cmake -notmatch 'set\(SIM_QVFR_RELEASE "(\d+\.\d+\.\d+)[^"]*"\)') { throw 'No SIM_QVFR_RELEASE with three numbers in CMakeLists.txt' }
+          $upstream = $Matches[1]
+          $last = 0
+          foreach ($tag in @(git tag --list "v$upstream.*")) {
+            if ($tag -match "^v$([regex]::Escape($upstream))\.(\d+)$") { $last = [Math]::Max($last, [int]$Matches[1]) }
+          }
+          $version = "$upstream.$($last + 1)"
+          $out = @("version=$version")
+          $pins = Get-Content -LiteralPath '.github\workflows\mod-build.yml' -Raw
+          foreach ($name in 'DLSS_COMMIT', 'FFX_COMMIT') {
+            if ($pins -notmatch "(?m)^\s*${name}:\s*([0-9a-f]{40})\s*$") { throw "No $name in mod-build.yml: upstream changed where it names the SDK" }
+            $out += "$name=$($Matches[1])"
+          }
+          $out | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          $out | ForEach-Object { Write-Host $_ }
+
+      - name: Check out NVIDIA's DLSS SDK
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: NVIDIA/DLSS
+          ref: ${{ steps.plan.outputs.DLSS_COMMIT }}
+          path: nvidia-dlss
+          lfs: false
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /include/
+            /LICENSE.txt
+            /lib/Windows_x86_64/x64/nvsdk_ngx_s.lib
+            /lib/Windows_x86_64/x64/nvsdk_ngx_s_dbg.lib
+            /lib/Windows_x86_64/rel/nvngx_dlss.dll
+
+      - name: Check out AMD's FidelityFX SDK
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: GPUOpen-LibrariesAndSDKs/FidelityFX-SDK
+          ref: ${{ steps.plan.outputs.FFX_COMMIT }}
+          path: fidelityfx
+          lfs: false
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /Kits/FidelityFX/api/include/
+            /Kits/FidelityFX/upscalers/include/
+            /Kits/FidelityFX/docs/license.md
+            /Kits/FidelityFX/signedbin/amd_fidelityfx_loader_dx12.dll
+            /Kits/FidelityFX/signedbin/amd_fidelityfx_upscaler_dx12.dll
+
+      - name: Lay the SDKs out for package.ps1
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $sdks = Join-Path $env:RUNNER_TEMP 'sdks'
+          $ngx = Join-Path $sdks 'dlss'; $ffx = Join-Path $sdks 'ffx'; $dxc = Join-Path $sdks 'dxc'
+          New-Item -ItemType Directory -Force -Path $ngx, (Join-Path $ffx 'bin'), $dxc | Out-Null
+
+          Copy-Item -Recurse -LiteralPath 'nvidia-dlss\include' -Destination (Join-Path $ngx 'include')
+          Copy-Item -LiteralPath 'nvidia-dlss\LICENSE.txt', 'nvidia-dlss\lib\Windows_x86_64\x64\nvsdk_ngx_s.lib',
+                                 'nvidia-dlss\lib\Windows_x86_64\x64\nvsdk_ngx_s_dbg.lib',
+                                 'nvidia-dlss\lib\Windows_x86_64\rel\nvngx_dlss.dll' -Destination $ngx
+
+          Copy-Item -Recurse -LiteralPath 'fidelityfx\Kits' -Destination (Join-Path $ffx 'Kits')
+          Get-ChildItem -LiteralPath 'fidelityfx\Kits\FidelityFX\signedbin' -Filter '*.dll' |
+            Copy-Item -Destination (Join-Path $ffx 'bin')
+
+          $zip = Join-Path $sdks 'dxc.zip'
+          $url = "https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.dxc/$env:DXC_VERSION/microsoft.direct3d.dxc.$env:DXC_VERSION.nupkg"
+          Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $zip
+          $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
+          if ($hash -ne $env:DXC_SHA256) { throw "The shader compiler's package is $hash, not the pinned $env:DXC_SHA256" }
+          $package = Join-Path $sdks 'dxc-package'
+          Expand-Archive -LiteralPath $zip -DestinationPath $package
+          Copy-Item -LiteralPath (Join-Path $package 'build\native\bin\x64\dxcompiler.dll'),
+                                 (Join-Path $package 'build\native\bin\x64\dxil.dll'),
+                                 (Join-Path $package 'LICENSE-LLVM.txt'), (Join-Path $package 'LICENSE-MS.txt') -Destination $dxc
+          # Spelt LICENCE in the package; package.ps1 ships LICENSE*.txt.
+          Copy-Item -LiteralPath (Join-Path $package 'LICENCE-MIT.txt') -Destination (Join-Path $dxc 'LICENSE-MIT.txt')
+
+      - name: Build, test and package
+        shell: powershell
+        working-directory: src
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          $sdks = Join-Path $env:RUNNER_TEMP 'sdks'
+          ./package.ps1 -Version $env:VERSION -NgxSdk "$sdks\dlss" -FfxSdk "$sdks\ffx" -DxcDir "$sdks\dxc" `
+            -NoScan -SkipTest load_test -OutputDirectory "$env:RUNNER_TEMP\dist"
+          if ($LASTEXITCODE -ne 0) { throw "package.ps1 failed (exit $LASTEXITCODE)" }
+
+      - name: Keep the package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: package
+          path: ${{ runner.temp }}/dist/sim-qvfr-${{ steps.plan.outputs.version }}.zip
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    needs: build
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write  # the release and its tag
+      actions: read    # the package built above
+    steps:
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.build.outputs.version }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          set -euo pipefail
+          gh run download "$GITHUB_RUN_ID" --name package --dir package
+          {
+            if [ -n "$NOTES" ]; then printf '%s\n\n' "$NOTES"; fi
+            printf 'Built on upstream Sim-QVFR %s. ' "${VERSION%.*}"
+            printf 'To install, unzip it anywhere and run sim-qvfr-launcher.exe. An installed copy updates itself.\n\n'
+            printf 'Not code-signed: Windows may warn about it, and Run with anti-cheat does not work with it.\n'
+          } > notes.md
+          gh release create "v$VERSION" "package/sim-qvfr-$VERSION.zip" --target "$GITHUB_SHA" \
+            --title "$VERSION" --notes-file notes.md
