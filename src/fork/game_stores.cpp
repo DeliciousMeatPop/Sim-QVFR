@@ -2,17 +2,26 @@
 
 #include <shlobj.h>
 
+#include <algorithm>
 #include <cwctype>
 #include <filesystem>
+#include <iterator>
 #include <mutex>
 #include <sstream>
 
 #include "../games/game.h"
 #include "../json.h"
-#include "launch_plan.h"
-#include "preflight.h"
+#include "../launcher/launch_plan.h"
+#include "../launcher/preflight.h"
 
-namespace simqvfr::launcher {
+namespace simqvfr::fork {
+
+using launcher::Check;
+using launcher::CheckFix;
+using launcher::CheckTone;
+using launcher::game_folder_from;
+using launcher::read_file;
+
 namespace {
 
 namespace fs = std::filesystem;
@@ -203,4 +212,45 @@ bool needs_steam(const std::wstring& ini, const games::GameInfo& game, const std
     return in_steam_library(folder);
 }
 
-}  // namespace simqvfr::launcher
+void adjust_checks(std::vector<Check>& checks, const std::wstring& exe, const std::wstring& ini) {
+    // English only: lang/ stays upstream's file for file, so its updates merge.
+    const games::GameInfo& game = games::launcher_game();
+    if (exe.empty())
+        std::erase_if(checks, [](const Check& c) { return c.id == "steam"; });  // it may be another store's
+    for (Check& c : checks) {
+        if (c.id == "game" && exe.empty()) {
+            c.detail =
+                L"It isn’t in Steam’s libraries, GOG, Epic or Windows’ list of installed programs. Choose the "
+                L"folder it is installed in, from any store.";
+        } else if (c.id == "steam" && !needs_steam(ini, game, exe)) {
+            c.tone = CheckTone::Ok;
+            c.title = L"Steam isn’t needed";
+            c.detail = std::wstring(game.shortName) + L" isn’t installed through Steam, so it starts without it.";
+            c.fix = CheckFix::None;
+            c.fixLabel.clear();
+        }
+    }
+}
+
+namespace {
+constexpr const wchar_t* kSteamIds[] = {L"SteamAppId", L"SteamGameId"};
+}
+
+void drop_steam_ids(std::vector<std::pair<std::wstring, std::wstring>>& variables) {
+    std::erase_if(variables, [](const auto& v) {
+        return std::any_of(std::begin(kSteamIds), std::end(kSteamIds),
+                           [&](const wchar_t* id) { return _wcsicmp(v.first.c_str(), id) == 0; });
+    });
+}
+
+std::vector<std::wstring> without_steam_ids(std::vector<std::wstring> environment) {
+    std::erase_if(environment, [](const std::wstring& e) {
+        return std::any_of(std::begin(kSteamIds), std::end(kSteamIds), [&](const wchar_t* id) {
+            const size_t n = std::wcslen(id);
+            return e.size() > n && e[n] == L'=' && _wcsnicmp(e.c_str(), id, n) == 0;
+        });
+    });
+    return environment;
+}
+
+}  // namespace simqvfr::fork

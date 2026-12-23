@@ -10,7 +10,7 @@
 1. **Use the game's normal Steam branch** (no beta). Sim-QVFR works with **American Truck Simulator 1.62.2.2** and
    **Euro Truck Simulator 2 1.62.3.3**; a beta branch or any other build is a different game file, and Sim-QVFR then
    stays off and the game runs as usual.
-2. **Start your headset's software** (see [Headset setup](headsets.md)), and Steam if the game is from Steam.
+2. **Start your headset's software** (see [Headset setup](headsets.md)) and Steam.
 3. **Pick the game in the launcher and click Launch.** The launcher starts it in VR mode for you (it switches the
    game's experimental VR on), so Sim-QVFR doesn't need any launch options of your own in Steam.
 4. **Leave the game's own Scaling setting at 100%.** For a sharper dash and mirrors, raise Sim-QVFR's **Focus

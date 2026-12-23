@@ -213,17 +213,17 @@
           "steamFolder": {
             "type": "string",
             "maxLength": 120,
-            "description": "Its folder under steamapps\\common (relative, no ..). Leave it out for a game that isn't on Steam."
+            "description": "Its folder under steamapps\\common (relative, no ..)."
           },
           "exeFolder": {
             "type": "string",
             "maxLength": 120,
-            "description": "exe's folder under the game's own folder, from any store; empty: that folder itself."
+            "description": "exe's folder under steamFolder; empty: steamFolder itself."
           },
           "steamAppId": {
             "type": "string",
             "pattern": "^[0-9]{1,12}$",
-            "description": "Its Steam app id, for a launch from outside Steam. Used only for a copy installed through Steam."
+            "description": "Its Steam app id, for a launch from outside Steam."
           },
           "launchArgs": {
             "type": "string",

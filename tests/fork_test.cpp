@@ -1,8 +1,11 @@
-// Offline check of finding games installed without Steam (launcher/game_stores.h): GOG's, Epic's, X-Plane's and Windows'
-// records, on registry keys and folders of the test's own, and when a launch needs Steam.
+// Offline check of this fork's own code (FORK.md): games installed without Steam (fork/game_stores.h), on registry keys and
+// folders of the test's own, when a launch needs Steam, and where updates come from (fork/fork.h).
 #include "launcher_test_kit.h"
 
-#include "launcher/game_stores.h"
+#include "fork/fork.h"
+#include "fork/game_stores.h"
+
+using namespace simqvfr::fork;
 
 namespace {
 
@@ -77,28 +80,70 @@ int SIM_QVFR_TEST_MAIN() {
     const auto has = [](const auto& vars, const wchar_t* name) {
         return std::any_of(vars.begin(), vars.end(), [&](const auto& v) { return v.first == name; });
     };
-    const auto steam = launch_variables({}, L"r", L"i", L"l", L"t"),
-               other = launch_variables({}, L"r", L"i", L"l", L"t", {}, false, false);
+    const auto steam = launch_variables({}, L"r", L"i", L"l", L"t");
+    auto other = steam;
+    drop_steam_ids(other);
     check(has(steam, L"SteamAppId") && has(steam, L"SteamGameId") && !has(other, L"SteamAppId") &&
-              !has(other, L"SteamGameId") && has(other, L"XR_ENABLE_API_LAYERS"),
-          "variables: another store's game gets no Steam app id, and the layer all the same");
+              !has(other, L"SteamGameId") && other.size() + 2 == steam.size(),
+          "variables: another store's game gets no Steam app id, and everything else all the same");
+    check(without_steam_ids({L"steamappid=1", L"SteamAppIdX=2", L"SteamGameId=3", L"Path=C:"}) ==
+              std::vector<std::wstring>{L"SteamAppIdX=2", L"Path=C:"},
+          "environment: an inherited Steam app id is left out, nothing else");
 
-    // Launch checks.
+    // Launch checks: upstream's, then this fork's hand on them. These also fail when upstream renames a check's id.
     PreflightInput in;
-    in.gameExe = L"D:\\Games\\ATS\\bin\\win_x64\\amtrucks.exe";
     in.build = BuildState::Supported;
     in.steamRunning = false;
-    const auto steam_check = [&] {
-        for (const Check& c : preflight_checks(in))
-            if (c.id == "steam") return c.tone == CheckTone::Ok ? 1 : -1;
-        return 0;
+    const auto checks_for = [&](const std::wstring& exe) {
+        in.gameExe = exe;
+        std::vector<Check> checks = preflight_checks(in);
+        adjust_checks(checks, exe, (folder / L"none.ini").wstring());
+        return checks;
     };
-    check(steam_check() == -1, "launch checks: a Steam game without Steam running is held back");
-    in.needsSteam = false;
-    check(steam_check() == 1, "launch checks: another store's game passes without Steam");
-    in.gameExe.clear();
-    in.needsSteam = true;
-    check(steam_check() == 0, "launch checks: a game not found says nothing of Steam");
+    const auto find = [](const std::vector<Check>& checks, const char* id) -> const Check* {
+        for (const Check& c : checks)
+            if (c.id == id) return &c;
+        return nullptr;
+    };
+    std::vector<Check> checks = checks_for(L"D:\\steamapps\\common\\ATS\\bin\\win_x64\\amtrucks.exe");
+    check(find(checks, "steam") && find(checks, "steam")->tone == CheckTone::Bad,
+          "launch checks: a Steam game without Steam running is held back");
+    checks = checks_for(L"D:\\Games\\ATS\\bin\\win_x64\\amtrucks.exe");
+    check(find(checks, "steam") && find(checks, "steam")->tone == CheckTone::Ok &&
+              find(checks, "steam")->fix == CheckFix::None,
+          "launch checks: another store's game passes without Steam");
+    checks = checks_for(L"");
+    check(!find(checks, "steam") && find(checks, "game") &&
+              find(checks, "game")->detail.find(L"GOG") != std::wstring::npos &&
+              find(checks, "game")->fix == CheckFix::ChooseGameFolder,
+          "launch checks: a game not found names every store, and says nothing of Steam running");
+
+    // Updates: this fork's releases only.
+    const std::string mine = std::string(kDownloadPrefix) + "v2.0.6.1/sim-qvfr-2.0.6.1.zip";
+    const std::string upstream = "https://github.com/Williem3/Sim-QVFR/releases/download/v9.0.0/sim-qvfr-9.0.0.zip";
+    check(simqvfr::fork::trusted_download(mine) && !simqvfr::fork::trusted_download(upstream) &&
+              !simqvfr::fork::trusted_download(std::string(kDownloadPrefix) + "../../evil.zip") &&
+              !simqvfr::fork::trusted_download(std::string(kDownloadPrefix)) &&
+              !simqvfr::fork::trusted_download(mine + "?x=1"),
+          "updates: a download is trusted from this fork's releases only");
+    check(!install_release(
+               folder.wstring(), upstream, std::string(64, 'a'), 1, L"2.0.6.1",
+               [](const InstallProgress&) {
+               }).ok &&
+              !fs::exists(folder / L"update"),
+          "updates: upstream's package is refused before anything is downloaded");
+    check(launcher::trusted_release_page(std::wstring(simqvfr::fork::kReleasePagePrefix) + L"tag/v2.0.6.1") &&
+              !launcher::trusted_release_page(std::wstring(simqvfr::fork::kReleasePagePrefix) + L"tag/v1 \"x\"") &&
+              !launcher::trusted_release_page(L"https://github.com/someone/else/releases/tag/v1"),
+          "updates: About's Download opens this fork's release pages");
+    Release release;
+    const std::string list =
+        R"([{"tag_name":"v2.0.6.1","html_url":"u","assets":[{"name":"sim-qvfr-2.0.6.1.zip","size":5,"digest":"sha256:ab","browser_download_url":")" +
+        mine + R"("}]}])";
+    check(newest_release(list, release) && release.zipUrl == mine &&
+              compare_versions(release.tag, L"2.0.6 (1a2b3c4)") > 0 && compare_versions(L"2.0.7.1", release.tag) > 0 &&
+              compare_versions(L"2.0.6.2", release.tag) > 0,
+          "updates: a fourth number is this fork's own, newer than the upstream version it is built on");
 
     // Each store's records, read from keys and folders of the test's own.
     HKEY base = nullptr;

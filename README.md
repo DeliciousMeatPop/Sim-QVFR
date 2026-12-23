@@ -7,6 +7,8 @@
 
 # Sim-QVFR
 
+> A fork of [Williem3/Sim-QVFR](https://github.com/Williem3/Sim-QVFR) that also works with games that aren't from Steam: see [FORK.md](FORK.md).
+
 **More frames per second in VR, with a sharp picture where you're looking.**
 
 Sim-QVFR is a mod manager for foveated rendering in VR sims. Its core draws the part of the view you're looking at in
@@ -112,11 +114,6 @@ Then:
 **Always start the game from the launcher** when you want Sim-QVFR. Started from Steam or a shortcut, it runs
 without it. If something stops it working, **Game › Launch checks** says what and how to fix it; **Choose folder…**
 there points the launcher at a game it can't find.
-
-**Not from Steam?** The launcher also finds games from GOG, Epic and installers of their own (EA, Ubisoft, SCS's and
-Laminar's downloads), and starts those without Steam. Two limits: a game still needs a mod made for it, and a mod
-made for one build stays off on a store's different build (X-Plane 12 and ACC, for example). Games from the Microsoft
-Store or Xbox app don't work.
 
 **Coming from 1.2?** Your settings come along. Updating in place moves them over on the first start; a new folder or
 the installer offers to import them (later too: **Settings › Earlier settings › Import from Sim-QVFR 1.2**). The

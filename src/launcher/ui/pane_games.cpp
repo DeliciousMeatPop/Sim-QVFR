@@ -190,12 +190,12 @@ void use_color_preset(int preset) {
 
 namespace {
 
-// A game's note on the Games card: why its switch is locked, that it wasn't found, or that it's hidden.
+// A game's note on the Games card: why its switch is locked, that Steam didn't find it, or that it's hidden.
 std::wstring game_note(const games::GameInfo& game) {
     const bool shown = game_shown(game), locked = shown && shown_game_count() <= 1, found = installed(game);
     return locked  ? tr(L"The last game in the rail: show another to hide it.")
-           : !found ? shown ? tr(L"Not found on this PC: choose its folder in Launch checks.")
-                            : tr(L"Not found on this PC. Turn it on to choose its folder.")
+           : !found ? shown ? tr(L"Not found by Steam: choose its folder in Launch checks.")
+                            : tr(L"Not found by Steam. Turn it on if it’s installed elsewhere.")
            : shown  ? L""
                     : tr(L"Hidden. Its settings are kept for when you show it again.");
 }

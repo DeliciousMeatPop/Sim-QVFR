@@ -5,7 +5,7 @@
 //
 // - The game build: Sim-QVFR patches the game builds its addresses were taken from (games/<id>/game.h).
 //   After a game update the layer refuses to patch and ACE runs unchanged; the launcher says so first.
-// - Steam running (for a game installed through it) and ACE closed (the launch refuses otherwise).
+// - Steam running and ACE closed (the launch refuses otherwise).
 // - The launcher running as administrator: the game inherits it, and the OpenXR loader in an elevated game
 //   ignores the launch's layer folder (XR_API_LAYER_PATH). The launch registers its layers in HKLM for the game
 //   (explicit_layers.h), so it's a note; with that off (elevated_registration=0) the game starts on the desktop.
@@ -73,7 +73,6 @@ struct PreflightInput {
     BuildState build = BuildState::Unknown;
     LaunchMode mode = LaunchMode::Qvfr;
     bool steamRunning = true, gameRunning = false;
-    bool needsSteam = true;  // the game is installed through Steam (game_stores.h needs_steam)
     bool gameHasLayer = false;  // the running game loaded Sim-QVFR (runtime.ini's live_pid is that process)
     bool gameStarting = false;  // the running game is the one the window just launched, Sim-QVFR not loaded in it yet
     std::vector<std::wstring> cheekyLoaders;  // Cheeky's loader DLLs in the game folder

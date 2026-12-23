@@ -11,6 +11,7 @@
 #include <windows.h>
 #include <winhttp.h>
 
+#include "../fork/fork.h"
 #include "../json.h"
 #include "../version_compare.h"
 #include "../lang.h"
@@ -60,6 +61,8 @@ const json::Value* package_zip(const json::Value& release, Channel channel) {
 }  // namespace
 
 bool trusted_release_page(const std::wstring& url) {
+    if (fork::trusted_release_page(url))
+        return true;
     const size_t prefix = std::size(kReleasePagePrefix) - 1;
     if (url.size() <= prefix || url.size() > 512 || url.compare(0, prefix, kReleasePagePrefix) != 0 ||
         url.find(L"..") != std::wstring::npos)

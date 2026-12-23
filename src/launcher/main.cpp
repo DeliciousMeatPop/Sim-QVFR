@@ -2,9 +2,8 @@
 // only, nearest the game and above every implicit layer it can move (launch_plan.h). Settings come
 // from sim-qvfr.ini next to the launcher; [launcher] holds the launcher's own:
 //   game=       the game to launch: ace (default) or acc (games/<id>/game.h)
-//   game_dir_<id>= that game's folder (default: found through Steam, then the other stores, game_stores.h; ACE also
-//               reads the older game_dir)
-//   needs_steam_<id>= 1 or 0: the game needs Steam running (default: when its folder is in a Steam library)
+//   game_dir_<id>= that game's folder in Steam's libraries (default: found through Steam; ACE also reads the older
+//               game_dir)
 //   off_layers= comma-separated OpenXR layer names to turn off for ACE (e.g. XR_APILAYER_MBUCCHIA_toolkit)
 //   on_layers=  layers switched off in Windows to load for ACE all the same
 //   layer_order= the layers' order below the Sim-QVFR layer (the OpenXR layers pane; layer_order.h)
@@ -42,6 +41,7 @@
 #include <tlhelp32.h>
 
 #include "../engine/nvapi_gpus.h"
+#include "../fork/game_stores.h"
 #include "../games/ace/vr_settings.h"
 #include "../games/game.h"
 #include "../ini.h"
@@ -53,7 +53,6 @@
 #include "../quad/qvfr_settings.h"
 #include "explicit_layers.h"
 #include "game_settings_snapshot.h"
-#include "game_stores.h"
 #include "implicit_layer.h"
 #include "scs_game_config.h"
 #include "launch_plan.h"
@@ -175,9 +174,9 @@ std::wstring registry_text(HKEY root, const wchar_t* subkey, const wchar_t* name
 }
 
 // `game`'s folder in Steam's libraries; empty if Steam doesn't have it.
-std::wstring find_steam_folder(const games::GameInfo& game) {
+std::wstring find_game_folder(const games::GameInfo& game) {
     const std::wstring steam = registry_text(HKEY_CURRENT_USER, L"Software\\Valve\\Steam", L"SteamPath");
-    if (steam.empty() || !*game.steamFolder)  // (a mod's game that isn't on Steam names no folder there)
+    if (steam.empty())
         return {};
     std::string vdf;
     const bool haveVdf = read_file((fs::path(steam) / L"steamapps" / L"libraryfolders.vdf").wstring(), vdf);
@@ -195,18 +194,14 @@ std::wstring find_steam_folder(const games::GameInfo& game) {
     return {};
 }
 
-// `game`'s folder in Steam's libraries, else where another store installed it (game_stores.h); empty if none has it.
-std::wstring find_game_folder(const games::GameInfo& game) {
-    const std::wstring steam = find_steam_folder(game);
-    return steam.empty() ? find_store_folder(game) : steam;
-}
-
-// A game's folder: [launcher] game_dir_<id> (ACE: also game_dir), else where Steam or another store has it.
+// A game's folder: [launcher] game_dir_<id> (ACE: also game_dir), else its folder in Steam's libraries.
 std::wstring game_folder(const std::wstring& ini, const games::GameInfo& game = games::launcher_game()) {
     std::wstring set = ini_string(ini, L"launcher", (L"game_dir_" + games::wide_id(game)).c_str());
     if (set.empty() && game.id == std::string_view("ace"))
         set = ini_string(ini, L"launcher", L"game_dir");
-    return set.empty() ? find_game_folder(game) : set;
+    if (set.empty())
+        set = find_game_folder(game);
+    return set.empty() ? simqvfr::fork::find_store_folder(game) : set;
 }
 
 // A game's exe under `folder` (the chosen game's by default).
@@ -616,17 +611,15 @@ int run(bool dryRun, LaunchedGame* launched = nullptr) {
     const games::GameInfo& info = games::launcher_game();
     const fs::path exe = game_exe(game);
     if (game.empty() || !fs::exists(exe, ec))
-        return fail(std::wstring(info.name) + L" not found through Steam, GOG, Epic or Windows' installed programs; set game_dir_" +
-                    games::wide_id(info) +
+        return fail(std::wstring(info.name) + L" not found through Steam; set game_dir_" + games::wide_id(info) +
                     L" in [launcher] of sim-qvfr.ini");
-    const bool steamGame = needs_steam(settings.wstring(), info, game);
     // Run with anti-cheat ([launcher] anticheat_<id>), for a game with an anti-cheat bootstrapper: the game starts protected,
     // through the bootstrapper, and the layer runs in it as usual (games/game.h antiCheatStart). The user's risk.
     const bool viaAntiCheat = info.antiCheatStart && games::anticheat_chosen(settings.c_str(), info);
     const fs::path bootstrapper = viaAntiCheat ? exe.parent_path() / info.antiCheatStart : fs::path();
     if (viaAntiCheat && !fs::exists(bootstrapper, ec))
         return fail(std::wstring(info.antiCheatStart) + L" not found next to " + exe.wstring() +
-                    L" (Run with anti-cheat is on): verify the game's files in its store");
+                    L" (Run with anti-cheat is on): verify the game's files in Steam");
     // A game whose own start is another program beside its exe (GameInfo::launchExe, a mod's mod.json): that program
     // is started, and the exe it starts is followed. Through the anti-cheat, the bootstrapper stays the start.
     // It may sit above the exe's folder (ACC: ..\..\..\acc.exe): normalized, so logs and errors name the real file.
@@ -634,7 +627,7 @@ int run(bool dryRun, LaunchedGame* launched = nullptr) {
         info.launchExe && !viaAntiCheat ? (exe.parent_path() / info.launchExe).lexically_normal() : fs::path();
     if (!launchProgram.empty() && !fs::exists(launchProgram, ec))
         return fail(launchProgram.wstring() + L" not found (it starts " + exe.wstring() +
-                    L"): verify the game's files in its store");
+                    L"): verify the game's files in Steam");
 
     const std::wstring mode = ini_string(settings.wstring(), L"experiment", L"mode");
     // ACE: its Single pass stereo on for a QVFR launch (the route needs it; ACE reads the file when it starts)
@@ -713,8 +706,10 @@ int run(bool dryRun, LaunchedGame* launched = nullptr) {
         WritePrivateProfileStringW(L"experiment", L"baseline", L"1", iniCopy.c_str());
     auto variables =
         launch_variables(plan, runFolder.wstring(), iniCopy.wstring(), log.wstring(), runtime_info_path(), ini.wstring(),
-                         info.openComposite != nullptr,  // OpenComposite's loader mangles a list of layers
-                         steamGame);
+                         info.openComposite != nullptr);  // OpenComposite's loader mangles a list of layers
+    const bool steamGame = simqvfr::fork::needs_steam(settings.wstring(), info, game);
+    if (!steamGame)
+        simqvfr::fork::drop_steam_ids(variables);
     // How the launcher starts it: through the anti-cheat's bootstrapper, or the exe itself, with this process's id
     // (games/game.h kLaunchVariable). The core takes a mod's game as protected unless it sees "direct:" with its own
     // parent's id.
@@ -750,7 +745,7 @@ int run(bool dryRun, LaunchedGame* launched = nullptr) {
                 named.push_back((runFolder / (widen(layer) + L".json")).wstring());
 
     say(L"Sim-QVFR launcher " + widen(SIM_QVFR_VERSION) + std::wstring(dryRun ? L" (dry run)" : L""));
-    say(L"  game:      " + exe.wstring() + (steamGame ? L"" : L" (not Steam's)"));
+    say(L"  game:      " + exe.wstring());
     if (!launchProgram.empty())
         say(L"  start:     " + launchProgram.wstring() + L" (it starts " + std::wstring(info.exeName) + L")");
     say(L"  args:      " + std::wstring(info.launchArgs));
@@ -814,7 +809,7 @@ int run(bool dryRun, LaunchedGame* launched = nullptr) {
     for (const auto& [name, value] : variables)
         say(L"  set " + name + L"=" + value);
 
-    const bool gameRunning = process_running(info.exeName), steamRunning = process_running(L"steam.exe");
+    const bool gameRunning = process_running(info.exeName), steamRunning = !steamGame || process_running(L"steam.exe");
     // The SCS games' own DLSS or AMD FSR runs inside their TAA chain: with QVFR and [dlss] on (either upscaler), the
     // game's anti-aliasing set to TAA in its config.cfg before the start (scs_game_config.h: one line, a backup first; a
     // dry run only says).
@@ -825,7 +820,7 @@ int run(bool dryRun, LaunchedGame* launched = nullptr) {
     if (dryRun) {
         if (gameRunning)
             say(L"  (" + std::wstring(info.shortName) + L" is running: a real launch would refuse)");
-        if (steamGame && !steamRunning)
+        if (!steamRunning)
             say(L"  (Steam is not running: a real launch would refuse)");
         if (registerLayers)
             for (const std::wstring& m : named)
@@ -835,7 +830,7 @@ int run(bool dryRun, LaunchedGame* launched = nullptr) {
     }
     if (gameRunning)
         return fail(std::wstring(info.name) + L" is already running; close it first");
-    if (steamGame && !steamRunning)
+    if (!steamRunning)
         return fail(L"Steam is not running; start it first (" + std::wstring(info.shortName) + L" needs it)");
     if (scsTaa)
         say(L"  " + scs_taa_line(scs_set_taa(scs_documents_folder(info.id), true)));
@@ -852,13 +847,7 @@ int run(bool dryRun, LaunchedGame* launched = nullptr) {
         launchVariables.push_back(
             {L"VK_INSTANCE_LAYERS", list_first(environment, L"VK_INSTANCE_LAYERS", L"VK_LAYER_SIM_qvfr_early")});
     }
-    // A launcher started from Steam (as a non-Steam shortcut) has an app id of its own: not for another store's game.
-    std::vector<std::wstring> inherited = environment;
-    if (!steamGame)
-        std::erase_if(inherited, [](const std::wstring& e) {
-            return _wcsnicmp(e.c_str(), L"SteamAppId=", 11) == 0 || _wcsnicmp(e.c_str(), L"SteamGameId=", 12) == 0;
-        });
-    std::wstring block = environment_block(inherited, launchVariables);
+    std::wstring block = environment_block(steamGame ? environment : simqvfr::fork::without_steam_ids(environment), launchVariables);
     // The game's OpenXR start; through the anti-cheat, the bootstrapper passes the arguments on.
     const fs::path startExe = viaAntiCheat ? bootstrapper : !launchProgram.empty() ? launchProgram : exe;
     std::wstring command = L"\"" + startExe.wstring() + L"\" " + info.launchArgs;
@@ -1326,7 +1315,6 @@ PreflightInput launcher_preflight(const std::wstring& exe, BuildState build) {
     // views4, the research modes, and the removed Two-Loop (the layer runs an ini still set to it as QVFR).
     in.mode = iniMode == simqvfr::IniRenderMode::Off ? LaunchMode::Off : LaunchMode::Qvfr;
     in.steamRunning = process_running(L"steam.exe");
-    in.needsSteam = exe.empty() || needs_steam(ini, games::launcher_game(), exe);
     in.gameRunning = process_running(games::launcher_game().exeName);
     in.gameHasLayer = in.gameRunning && !running_live_ini(runtime_info_path()).empty();
     in.elevated = launcher_elevated();

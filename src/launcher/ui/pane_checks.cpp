@@ -7,6 +7,7 @@
 
 #include "../launcher.h"
 #include "../preflight.h"
+#include "../../fork/fork.h"
 #include "../../games/game.h"
 #include "window_state.h"
 #include "card.h"
@@ -114,7 +115,7 @@ void open_guide(const std::wstring& url) {
 // A launch check's button (preflight.h's CheckFix).
 void fix_check(const Check& c) {
     switch (c.fix) {
-    case CheckFix::OpenReleases: ShellExecuteW(app.hwnd, L"open", kReleasesUrl, nullptr, nullptr, SW_SHOWNORMAL); return;
+    case CheckFix::OpenReleases: ShellExecuteW(app.hwnd, L"open", fork::kReleasesUrl, nullptr, nullptr, SW_SHOWNORMAL); return;
     case CheckFix::OpenGuide: open_guide(c.fixTarget); return;
     case CheckFix::StartSteam: ShellExecuteW(app.hwnd, L"open", L"steam://open/main", nullptr, nullptr, SW_SHOWNORMAL); break;
     case CheckFix::ShowFile: {

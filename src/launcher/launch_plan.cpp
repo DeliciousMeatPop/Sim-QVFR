@@ -310,7 +310,7 @@ bool write_run_folder(const std::wstring& folder, const std::wstring& layerManif
 std::vector<std::pair<std::wstring, std::wstring>> launch_variables(const LayerPlan& plan, const std::wstring& runFolder,
                                                                     const std::wstring& ini, const std::wstring& log,
                                                                     const std::wstring& runtimeInfo,
-                                                                    const std::wstring& settings, bool layerChains, bool steam) {
+                                                                    const std::wstring& settings, bool layerChains) {
     std::wstring below;  // listed nearest the game first
     for (const MovedLayer& m : plan.below)
         below += (below.empty() ? L"" : L";") + widen(m.name);
@@ -322,11 +322,9 @@ std::vector<std::pair<std::wstring, std::wstring>> launch_variables(const LayerP
         {L"SIM_QVFR_INI", ini},
         {L"SIM_QVFR_LOG", log},
         {L"SIM_QVFR_RUNTIME_INFO", runtimeInfo},
+        {L"SteamAppId", games::launcher_game().steamAppId},
+        {L"SteamGameId", games::launcher_game().steamAppId},
     };
-    if (steam) {
-        v.emplace_back(L"SteamAppId", games::launcher_game().steamAppId);
-        v.emplace_back(L"SteamGameId", games::launcher_game().steamAppId);
-    }
     if (!settings.empty())
         v.emplace_back(L"SIM_QVFR_SETTINGS", settings);
     if (layerChains && !below.empty())

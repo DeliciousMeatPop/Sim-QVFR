@@ -1,6 +1,6 @@
 // Games installed without Steam: GOG, Epic, and anything Windows lists as an installed program (EA, Ubisoft, a game's
 // own installer), plus X-Plane's own list of its folders. The launcher asks here once Steam's libraries don't have a
-// game (main.cpp find_game_folder), and whether a game's folder is Steam's at all: only then does a launch need Steam
+// game (launcher/main.cpp game_folder), and whether a game's folder is Steam's at all: only then does a launch need Steam
 // running and pass Steam's app id.
 //
 // Read only. A game is recognised by its exe under the install's folder (GameInfo::exeFolder\exeName), so a mod.json
@@ -8,6 +8,7 @@
 #pragma once
 
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <windows.h>
@@ -17,6 +18,10 @@ struct GameInfo;
 }
 
 namespace simqvfr::launcher {
+struct Check;
+}
+
+namespace simqvfr::fork {
 
 enum class GameStore { Gog, Epic, XPlane, Windows };
 
@@ -53,4 +58,13 @@ bool epic_install(const std::string& item, StoreInstall& out);
 // The folders in X-Plane's x-plane_install_12.txt, one a line.
 std::vector<std::wstring> xplane_folders(const std::string& text);
 
-}  // namespace simqvfr::launcher
+// The launch checks for the game's exe `exe` (empty: not found), put right for games from any store: Steam's check only
+// for a game that needs Steam, and where a game not found was looked for.
+void adjust_checks(std::vector<launcher::Check>& checks, const std::wstring& exe, const std::wstring& ini);
+
+// Steam's app id taken out of a launch's variables and of the environment it inherits (a launcher started as a
+// non-Steam shortcut has one of its own), for a game that isn't Steam's.
+void drop_steam_ids(std::vector<std::pair<std::wstring, std::wstring>>& variables);
+std::vector<std::wstring> without_steam_ids(std::vector<std::wstring> environment);
+
+}  // namespace simqvfr::fork
