@@ -43,7 +43,9 @@ whether the game started with Sim-QVFR.
 - In Le Mans Ultimate on Pimax or Varjo (the runtime composes the views), the headset's own eye tracking places it.
 
 **The launcher can't find my game**
-- Make sure the game is installed and, for a Steam game, that Steam is running.
+- Make sure the game is installed and, for a Steam game, that Steam is running. Games from GOG, Epic or their own
+  installer start without Steam. A Steam game you moved out of its Steam library: set `needs_steam_<game id>=1` under
+  `[launcher]` in `sim-qvfr.ini`.
 - Use **Choose folder…** in **Game › Launch checks** and pick the game's folder.
 
 **My settings aren't saved**

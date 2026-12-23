@@ -653,7 +653,7 @@ void use_included_dlss() {
     InvalidateRect(app.hwnd, nullptr, FALSE);
 }
 
-// Launch checks' Choose folder… (a game Steam doesn't list): the game's folder, saved as [launcher] game_dir_<id>.
+// Launch checks' Choose folder… (a game no store's records led to): the game's folder, saved as [launcher] game_dir_<id>.
 void choose_game_folder() {
     const games::GameInfo& game = games::launcher_game();
     IFileOpenDialog* dialog = nullptr;
@@ -682,7 +682,7 @@ void choose_game_folder() {
     const std::wstring folder = game_folder_from(picked, game);
     if (folder.empty()) {
         notify(trf(L"That folder doesn’t hold {game}", {{L"game", game_name()}}),
-               trf(L"{folder} has no {exe}. Choose the folder Steam’s Browse local files opens for {game}.",
+               trf(L"{folder} has no {exe}. Choose the folder {game} is installed in.",
                    {{L"folder", picked}, {L"exe", game.exeName}, {L"game", game_name()}}));
         return;
     }

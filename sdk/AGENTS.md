@@ -1157,9 +1157,11 @@ Before writing code, find out, and write down for the human:
 - **Engine:** Unreal, Unity, an in-house one. It tells you how the game lays out its eyes.
 - **Stereo layout:** two passes (one per eye), instanced stereo (one pass, two views), or one double-wide target.
 - **Anti-cheat and DRM:** see "Stop and ask" above.
-- **Store:** on Steam, its app id and install folder, for `mod.json`. Not on Steam (a standalone install, the
-  Microsoft Store, Epic): leave the Steam keys out; the player points the launcher at the game with **Choose folder…**
-  on its Game tab, as with the demo game, and the launcher starts the exe from there.
+- **Store:** on Steam, its app id and install folder, for `mod.json`. Not on Steam: leave the Steam keys out. The
+  launcher finds GOG and Epic installs by your `exe` (under `exeFolder`), and any other install by your game's `name`
+  in Windows' list of installed programs; otherwise the player points it at the game with **Choose folder…** on its
+  Game tab, as with the demo game. It starts the exe itself, without Steam. The Microsoft Store and Xbox app don't
+  work: Windows starts those games itself, without the launch's variables.
 
 The fit, best first: the game's eye passes take a second view (D3D11 multi-view); its passes can be repeated or
 redirected at the API level (the demo's way); anything else (ask the human first).

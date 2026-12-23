@@ -96,11 +96,12 @@ bool write_run_folder(const std::wstring& folder, const std::wstring& layerManif
 // `layerChains`: the game's OpenXR loader can't take a list of layers (OpenComposite's splits it wrongly), so
 // XR_ENABLE_API_LAYERS names only the Sim-QVFR layer and SIM_QVFR_CHAIN lists the rest for it to load
 // (layer_chain.h); their manifests are in the run folder either way.
+// `steam`: the game is Steam's (game_stores.h needs_steam), so its app id is set.
 std::vector<std::pair<std::wstring, std::wstring>> launch_variables(const LayerPlan& plan, const std::wstring& runFolder,
                                                                     const std::wstring& ini, const std::wstring& log,
                                                                     const std::wstring& runtimeInfo,
                                                                     const std::wstring& settings = {},
-                                                                    bool layerChains = false);
+                                                                    bool layerChains = false, bool steam = true);
 
 // A CreateProcess environment block: `current` ("NAME=value" strings) without inherited SIM_QVFR_*
 // variables, with `set` applied (case-insensitive names), sorted, double-NUL terminated.

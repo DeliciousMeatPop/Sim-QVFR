@@ -66,8 +66,8 @@ cmake --build build-mod --config Release --target sqvfr_mod_zip_demo
 2. Drop `build-mod\sqvfr-mod-sqvfr-demo-0.1.0.zip` on the launcher window and confirm. In **Settings > Mods**, press
    **Approve** on "Demo game mod (SDK example)".
 3. The rail now has **DEMO** (its teal colour and icon come from `mod.json`). Its Game tab opens with the mod's card:
-   "Mod by Sim-QVFR SDK, v0.1.0" and the source link. **Launch checks** says the game isn't found (Steam doesn't know
-   it): **Choose folder…** and pick the folder from step 1.
+   "Mod by Sim-QVFR SDK, v0.1.0" and the source link. **Launch checks** says the game isn't found (no store
+   lists it): **Choose folder…** and pick the folder from step 1.
 4. Press **Launch DEMO** with the headset on: rows of coloured cubes in front of you on a grey floor, a sharp box with a
    magenta frame in the middle of each eye (the focus view) and a softer periphery around it. **R** puts the scene in
    front of you again; **Ctrl+Alt+Q** quits (both work from any window: the game has no window of its own). The game's

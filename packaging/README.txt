@@ -30,7 +30,7 @@ Start
 -----
 1. Unzip anywhere you can write to, not under Program Files (the launcher can't save its settings
    there; logs go to logs\ next to the launcher).
-2. Start Steam and your VR runtime.
+2. Start your VR runtime, and Steam for a Steam game.
 3. Run sim-qvfr-launcher.exe with a normal double-click. Pick the game in the list on the left of the
    window; Launch starts it in VR with Sim-QVFR. Always start the game from the launcher:
    started from Steam, it runs without Sim-QVFR.

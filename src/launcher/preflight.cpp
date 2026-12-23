@@ -167,8 +167,8 @@ std::vector<Check> preflight_checks(const PreflightInput& in) {
     // The game and its build.
     if (in.gameExe.empty()) {
         Check& c = add("game", CheckTone::Bad, trf(L"{game} not found", {{L"game", name}}),
-                       tr(L"Steam doesn’t list it in any of its libraries. Choose its folder: the one Steam’s "
-                          L"Browse local files opens."));
+                       tr(L"It isn’t in Steam’s libraries, GOG, Epic or Windows’ list of installed programs. Choose "
+                          L"its folder: the one it is installed in, from any store."));
         c.fix = CheckFix::ChooseGameFolder;
         c.fixLabel = tr(L"Choose folder…");
     } else {
@@ -246,17 +246,22 @@ std::vector<Check> preflight_checks(const PreflightInput& in) {
         // Its name only: it may sit above the exe's folder (ACC: ..\..\..\acc.exe).
         const std::wstring file = fs::path(game.launchExe).filename().wstring();
         Check& c = add("launch_exe", CheckTone::Bad, trf(L"{file} isn’t in the game’s folder", {{L"file", file}}),
-                       trf(L"{game} starts through {file}, which starts {exe}. Verify the game’s files in Steam, or "
+                       trf(L"{game} starts through {file}, which starts {exe}. Verify the game’s files in its store, or "
                            L"choose the folder that holds both.",
                            {{L"game", shortName}, {L"file", file}, {L"exe", exe}}));
         c.fix = CheckFix::ChooseGameFolder;
         c.fixLabel = tr(L"Choose folder…");
     }
 
-    // Steam and the game: the launch refuses without the one or with the other.
-    if (in.steamRunning) {
+    // Steam, for a game installed through it, and the game: the launch refuses without the one or with the other. A game
+    // not found says nothing of Steam: it may be another store's.
+    const bool found = !in.gameExe.empty();
+    if (found && !in.needsSteam) {
+        add("steam", CheckTone::Ok, tr(L"Steam isn’t needed"),
+            trf(L"{game} isn’t installed through Steam, so it starts without it.", {{L"game", shortName}}));
+    } else if (found && in.steamRunning) {
         add("steam", CheckTone::Ok, tr(L"Steam is running"), trf(L"{game} needs it to start.", {{L"game", shortName}}));
-    } else {
+    } else if (found) {
         Check& c = add("steam", CheckTone::Bad, tr(L"Steam isn’t running"),
                        trf(L"{game} needs Steam. Start it, then launch.", {{L"game", shortName}}));
         c.fix = CheckFix::StartSteam;

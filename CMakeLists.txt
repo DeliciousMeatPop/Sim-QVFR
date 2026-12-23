@@ -1863,7 +1863,7 @@ configure_file(src/launcher/version.h.in ${CMAKE_CURRENT_BINARY_DIR}/generated/l
 add_library(sim_qvfr_launcher_shared OBJECT src/games/games.cpp src/launcher/settings.cpp
   src/launcher/settings_per_game.cpp src/launcher/settings_upgrade.cpp src/launcher/settings_runtime.cpp src/launcher/settings_readouts.cpp src/launcher/launch_watch.cpp
   src/launcher/game_tabs.cpp src/launcher/lmu_game_settings.cpp src/launcher/game_settings_snapshot.cpp src/launcher/scs_game_config.cpp src/launcher/report.cpp src/launcher/launch_plan.cpp src/launcher/layer_order.cpp
-  src/launcher/explicit_layers.cpp src/launcher/implicit_layer.cpp src/launcher/session_history.cpp src/launcher/preflight.cpp src/launcher/openvr_dll.cpp src/input/hotkeys.cpp
+  src/launcher/explicit_layers.cpp src/launcher/implicit_layer.cpp src/launcher/session_history.cpp src/launcher/preflight.cpp src/launcher/game_stores.cpp src/launcher/openvr_dll.cpp src/input/hotkeys.cpp
   src/launcher/leftovers.cpp
   src/launcher/log_retention.cpp src/launcher/signature_check.cpp src/launcher/mod_catalog.cpp src/launcher/mod_update.cpp src/launcher/game_picker.cpp src/launcher/crash_blame.cpp src/launcher/safe_mode.cpp src/mod_api/mod_trust.cpp src/mod_api/mod_settings.cpp
   src/profile/profiles.cpp src/launcher/update_check.cpp src/launcher/install.cpp src/launcher/zip_reader.cpp src/quad/osd.cpp)
@@ -1985,6 +1985,11 @@ target_include_directories(launcher_preflight_test PRIVATE src)
 target_compile_definitions(launcher_preflight_test PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_compile_options(launcher_preflight_test PRIVATE /W4 /permissive- /utf-8)
 target_link_libraries(launcher_preflight_test PRIVATE sim_qvfr_launcher_shared)
+sim_qvfr_test(game_stores_test tests/game_stores_test.cpp)
+target_include_directories(game_stores_test PRIVATE src)
+target_compile_definitions(game_stores_test PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+target_compile_options(game_stores_test PRIVATE /W4 /permissive- /utf-8)
+target_link_libraries(game_stores_test PRIVATE sim_qvfr_launcher_shared)
 sim_qvfr_test(launcher_profiles_test tests/launcher_profiles_test.cpp)
 target_include_directories(launcher_profiles_test PRIVATE src)
 target_compile_definitions(launcher_profiles_test PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
