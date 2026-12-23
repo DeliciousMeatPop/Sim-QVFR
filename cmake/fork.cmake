@@ -6,3 +6,7 @@ target_include_directories(fork_test PRIVATE src)
 target_compile_definitions(fork_test PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_compile_options(fork_test PRIVATE /W4 /permissive- /utf-8)
 target_link_libraries(fork_test PRIVATE sim_qvfr_launcher_shared)
+
+# On GitHub's runner, which has no GPU, these take longer than upstream's 300 s. Deferred to the end of CMakeLists.txt,
+# after upstream gives every GPU test its limit.
+cmake_language(DEFER CALL set_tests_properties ac_cars_warp_test ac_dlss_warp_test ac_w4_warp_test PROPERTIES TIMEOUT 900)
