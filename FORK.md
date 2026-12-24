@@ -18,7 +18,8 @@ Settings, under `[launcher]` in `sim-qvfr.ini` (`<id>` is the game's id, such as
 
 ## Where the fork's code is
 
-All of it is in files upstream doesn't have: `src/fork/`, `cmake/fork.cmake`, `tests/fork_test.cpp` and this page.
+All of it is in files upstream doesn't have: `src/fork/`, `cmake/fork.cmake`, `tests/fork_test.cpp`,
+`.github/workflows/fork-release.yml` and this page.
 Upstream's files only call into it. This lists every place:
 
 ```bash
@@ -55,18 +56,18 @@ powershell -ExecutionPolicy Bypass -File build.ps1 -Test
 
 ## Releasing
 
-The version is upstream's with a fourth number: `2.0.6.1` is the fork's first release on 2.0.6, `2.0.7.1` its first on
-2.0.7. The tag is `v` and the version. `package.ps1` builds, tests and zips it; its first lines say where to get the
-NVIDIA, AMD and DirectX files. `-NoDlss` in place of `-NgxSdk` leaves DLSS out, and leaving out `-FfxSdk` leaves FSR out.
+On GitHub: **Actions**, **Fork release**, **Run workflow**. It builds `main` on GitHub's Windows machine, runs the tests
+and publishes the release; installed launchers then offer it. If a test fails, nothing is published. The same from a
+command line:
 
 ```bash
-powershell -ExecutionPolicy Bypass -File package.ps1 -Version 2.0.6.1 -NgxSdk ..\dlss-sdk -FfxSdk ..\ffx-sdk -DxcDir ..\dxc
+gh workflow run fork-release.yml -R DeliciousMeatPop/Sim-QVFR -f notes="What changed"
 ```
 
-```bash
-gh release create v2.0.6.1 dist\sim-qvfr-2.0.6.1.zip -R DeliciousMeatPop/Sim-QVFR --title "2.0.6.1" --notes "What changed"
-```
+The version is upstream's with a fourth number, counted up by itself: `2.0.6.1` is the fork's first release on 2.0.6,
+`2.0.7.1` its first on 2.0.7. Every push that touches code gets the same build and tests without a release; its zip is
+at the bottom of that run's page for 14 days.
 
-The zip must keep its name: launchers look for `sim-qvfr-<version>.zip`. These releases aren't code-signed, so Windows
-may warn about them, and **Run with anti-cheat** doesn't work with them. The launcher checks each update's address, the
-SHA-256 GitHub gives for it, and every file inside against its `SHA256.txt`.
+These releases aren't code-signed, so Windows may warn about them, and **Run with anti-cheat** doesn't work with them.
+The launcher checks each update's address, the SHA-256 GitHub gives for it, and every file inside against its
+`SHA256.txt`. A release made by hand must be named `sim-qvfr-<version>.zip` and tagged `v<version>`.
